@@ -184,10 +184,10 @@ private struct LedgerMonthContent: View {
             if entry.note.localizedCaseInsensitiveContains(query) { return true }
             if let account = entry.accountDisplayText, account.localizedCaseInsensitiveContains(query) { return true }
             if entry.postings.contains(where: { $0.account?.name.localizedCaseInsensitiveContains(query) == true }) { return true }
-            let formatted = MoneyValue.formatted(entry.amountMinor)
-            if formatted.contains(query) { return true }
             let raw = String(Double(entry.amountMinor) / 100.0)
             if raw.contains(query) { return true }
+            let intPart = String(entry.amountMinor / 100)
+            if intPart.contains(query) { return true }
             return false
         }
     }
