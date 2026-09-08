@@ -32,22 +32,28 @@ struct AccountsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Button(action: onAdd) { Image(systemName: "plus") }
-                            .accessibilityLabel("添加账户")
-                            .accessibilityIdentifier("添加账户")
+                        Button(action: onAdd) {
+                            Image(systemName: "plus")
+                                .frame(width: 28, height: 28)
+                        }
+                        .accessibilityLabel("添加账户")
+                        .accessibilityIdentifier("添加账户")
                         Spacer()
                         HStack(spacing: 18) {
                             Button(action: { showGlobalSearch = true }) {
                                 Image(systemName: "magnifyingglass")
+                                    .frame(width: 28, height: 28)
                             }
                             .accessibilityLabel("全局搜索")
 
                             Button(action: { showSortView = true }) {
                                 Image(systemName: "ellipsis.circle.fill")
+                                    .frame(width: 28, height: 28)
                             }
                             .accessibilityLabel("更多选项")
                         }
                     }
+                    .frame(height: 28)
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(AppTheme.blue)
 
@@ -61,8 +67,11 @@ struct AccountsView: View {
                         } label: {
                             Image(systemName: "person.circle")
                                 .font(.system(size: 32))
+                                .frame(width: 32, height: 32)
                         }
+                        .accessibilityLabel("设置")
                     }
+                    .frame(height: 38)
 
                     SummaryCard(
                         title: "净资产",

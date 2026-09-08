@@ -21,8 +21,11 @@ struct LedgerHomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Button(action: {}) { Image(systemName: "arrow.left.arrow.right") }
-                            .accessibilityLabel("切换账本")
+                        Button(action: {}) {
+                            Image(systemName: "arrow.left.arrow.right")
+                                .frame(width: 28, height: 28)
+                        }
+                        .accessibilityLabel("切换账本")
                         Spacer()
                         HStack(spacing: 18) {
                             Button(action: {
@@ -34,14 +37,19 @@ struct LedgerHomeView: View {
                                 }
                             }) {
                                 Image(systemName: isSearchActive ? "magnifyingglass.circle.fill" : "magnifyingglass")
+                                    .frame(width: 28, height: 28)
                             }
                             .accessibilityLabel(isSearchActive ? "收起搜索" : "搜索当月流水")
 
-                            Button(action: {}) { Image(systemName: "ellipsis.circle.fill") }
-                                .accessibilityLabel("更多选项")
+                            Button(action: {}) {
+                                Image(systemName: "ellipsis.circle.fill")
+                                    .frame(width: 28, height: 28)
+                            }
+                            .accessibilityLabel("更多选项")
                         }
                     }
-                    .font(.system(size: 22, weight: .semibold))
+                    .frame(height: 28)
+                    .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(AppTheme.blue)
 
                     if isSearchActive {
@@ -82,15 +90,17 @@ struct LedgerHomeView: View {
                         Text("默认账本")
                             .font(.system(size: 28, weight: .bold))
                         Spacer()
-                    NavigationLink {
-                        SettingsView()
-                            .onAppear { swipeController.closeAll() }
-                    } label: {
+                        NavigationLink {
+                            SettingsView()
+                                .onAppear { swipeController.closeAll() }
+                        } label: {
                             Image(systemName: "person.circle")
                                 .font(.system(size: 32))
+                                .frame(width: 32, height: 32)
                         }
                         .accessibilityLabel("设置")
                     }
+                    .frame(height: 38)
 
                     HStack(spacing: 10) {
                         Text(month, format: .dateTime.year().month())
