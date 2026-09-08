@@ -1,0 +1,62 @@
+name: LedgerReplica
+options:
+  bundleIdPrefix: com.yusir
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_LANGUAGE: zh-Hans
+targets:
+  LedgerReplica:
+    type: application
+    platform: iOS
+    sources:
+      - path: LedgerReplica
+    resources:
+      - path: LedgerReplica/CategoryAssets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yusir.ledgerreplica
+        PRODUCT_NAME: LedgerReplica
+        GENERATE_INFOPLIST_FILE: true
+        INFOPLIST_KEY_CFBundleDisplayName: 喵喵记账
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "语音输入用于 AI 记账时识别您说的话"
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "将您的语音转换为文字以便快速记账"
+        INFOPLIST_KEY_UILaunchScreen_Generation: true
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: true
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: KXXSZPWFTF
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: 0.1.0
+    scheme:
+      testTargets:
+        - LedgerReplicaTests
+        - LedgerReplicaUITests
+  LedgerReplicaTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: LedgerReplicaTests
+    dependencies:
+      - target: LedgerReplica
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yusir.ledgerreplica.tests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/LedgerReplica.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/LedgerReplica"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  LedgerReplicaUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: LedgerReplicaUITests
+    dependencies:
+      - target: LedgerReplica
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yusir.ledgerreplica.uitests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_TARGET_NAME: LedgerReplica

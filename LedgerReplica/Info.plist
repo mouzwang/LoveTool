@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ledgerreplica._tcp</string>
+	</array>
+	<key>CFBundleDisplayName</key>
+	<string>喵喵记账</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于在同一 Wi-Fi 下与已配对的设备实时同步账本，不会上传到互联网。</string>
+</dict>
+</plist>

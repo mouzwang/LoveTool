@@ -1,0 +1,631 @@
+import Foundation
+import SwiftData
+
+struct AIToolExecutionResult {
+    let payloadJSON: String
+    let snapshot: AITransactionSnapshot?
+    let action: AITransactionCardAction?
+}
+
+@MainActor
+struct AILedgerToolExecutor {
+    private let context: ModelContext
+
+    init(context: ModelContext) {
+        self.context = context
+    }
+
+    // MARK: - Tool Definitions
+
+    static let toolDefinitions: [[String: Any]] = [
+        [
+            "type": "function",
+            "function": [
+                "name": "create_transaction",
+                "description": "创建一笔流水。金额单位为元。occurred_at 使用 ISO8601 格式，用户说今天/昨天时根据当前时间换算。",
+                "parameters": [
+                    "type": "object",
+                    "properties": [
+                        "kind": [
+                            "type": "string",
+                            "enum": ["expense", "income", "transfer", "refund", "adjustment"],
+                            "description": "支出/收入/转账/退款/调整"
+                        ],
+                        "amount": ["type": "number", "description": "金额，单位元，例如 35 或 35.5"],
+                        "category_name": ["type": "string", "description": "分类名称，可填写子分类名，或父分类/子分类路径，例如 请客、人情费用/请客"],
+                        "account_name": ["type": "string", "description": "账户名称，需来自用户已有账户"],
+                        "destination_account_name": ["type": "string", "description": "转账时的目标账户"],
+                        "note": ["type": "string", "description": "备注"],
+                        "occurred_at": ["type": "string", "description": "发生时间，ISO8601，缺省为现在"]
+                    ],
+                    "required": ["kind", "amount", "account_name", "occurred_at"]
+                ]
+            ]
+        ],
+        [
+            "type": "function",
+            "function": [
+                "name": "update_transaction",
+                "description": "修改一笔已存在的流水。transaction_id 来自 create/query 的结果。",
+                "parameters": [
+                    "type": "object",
+                    "properties": [
+                        "transaction_id": ["type": "string", "description": "流水 UUID"],
+                        "kind": ["type": "string", "enum": ["expense", "income", "transfer", "refund", "adjustment"]],
+                        "amount": ["type": "number", "description": "新金额，单位元"],
+                        "category_name": ["type": "string", "description": "分类名称，可填写子分类名或父分类/子分类路径"],
+                        "account_name": ["type": "string"],
+                        "destination_account_name": ["type": "string"],
+                        "note": ["type": "string"],
+                        "occurred_at": ["type": "string", "description": "ISO8601"]
+                    ],
+                    "required": ["transaction_id"]
+                ]
+            ]
+        ],
+        [
+            "type": "function",
+            "function": [
+                "name": "delete_transaction",
+                "description": "删除一笔流水。",
+                "parameters": [
+                    "type": "object",
+                    "properties": [
+                        "transaction_id": ["type": "string", "description": "流水 UUID"]
+                    ],
+                    "required": ["transaction_id"]
+                ]
+            ]
+        ],
+        [
+            "type": "function",
+            "function": [
+                "name": "query_transactions",
+                "description": "查询流水，返回摘要列表。时间范围为闭区间。",
+                "parameters": [
+                    "type": "object",
+                    "properties": [
+                        "date_from": ["type": "string", "description": "起始时间 ISO8601，可选"],
+                        "date_to": ["type": "string", "description": "结束时间 ISO8601，可选"],
+                        "category_name": ["type": "string", "description": "按分类筛选，可选"],
+                        "account_name": ["type": "string", "description": "按账户筛选，可选"],
+                        "keyword": ["type": "string", "description": "备注关键词，可选"],
+                        "limit": ["type": "integer", "description": "最多返回条数，默认 20"]
+                    ]
+                ]
+            ]
+        ],
+        [
+            "type": "function",
+            "function": [
+                "name": "list_accounts",
+                "description": "获取用户所有可用账户及当前余额。",
+                "parameters": ["type": "object", "properties": [:]]
+            ]
+        ],
+        [
+            "type": "function",
+            "function": [
+                "name": "list_categories",
+                "description": "获取指定类型的分类（含子分类）。",
+                "parameters": [
+                    "type": "object",
+                    "properties": [
+                        "kind": ["type": "string", "enum": ["expense", "income"]]
+                    ],
+                    "required": ["kind"]
+                ]
+            ]
+        ]
+    ]
+
+    // MARK: - Execution
+
+    func execute(name: String, argumentsJSON: String) -> AIToolExecutionResult {
+        let arguments = (try? JSONSerialization.jsonObject(
+            with: Data(argumentsJSON.utf8)
+        )) as? [String: Any] ?? [:]
+
+        do {
+            switch name {
+            case "create_transaction":
+                return try createTransaction(arguments: arguments)
+            case "update_transaction":
+                return try updateTransaction(arguments: arguments)
+            case "delete_transaction":
+                return try deleteTransaction(arguments: arguments)
+            case "query_transactions":
+                return try queryTransactions(arguments: arguments)
+            case "list_accounts":
+                return listAccounts()
+            case "list_categories":
+                return try listCategories(arguments: arguments)
+            default:
+                return failure("未知工具：\(name)")
+            }
+        } catch let error as AIToolError {
+            return failure(error.message)
+        } catch {
+            return failure("执行失败：\(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - create
+
+    private func createTransaction(arguments: [String: Any]) throws -> AIToolExecutionResult {
+        let kind = try parseKind(arguments["kind"])
+        let amountMinor = try parseAmount(arguments["amount"])
+        let account = try matchAccount(named: arguments["account_name"] as? String)
+        var destination: Account?
+        if kind == .transfer {
+            destination = try matchAccount(
+                named: arguments["destination_account_name"] as? String,
+                role: "目标账户"
+            )
+            if destination?.id == account.id {
+                throw AIToolError("转账的两个账户不能相同")
+            }
+        }
+        let category = matchCategory(named: arguments["category_name"] as? String, kind: kind)
+        let occurredAt = try parseOccurredAt(arguments["occurred_at"])
+        let note = arguments["note"] as? String ?? ""
+
+        let draft = TransactionDraft(
+            kind: kind,
+            amountMinor: amountMinor,
+            categoryName: category?.name ?? defaultCategoryName(for: kind),
+            categorySourceIdentifier: category?.sourceIdentifier,
+            note: note,
+            occurredAt: occurredAt,
+            sourceAccount: account,
+            destinationAccount: destination,
+            ledger: account.ledger
+        )
+        let entry = try TransactionWriter.save(draft: draft, in: context)
+        return AIToolExecutionResult(
+            payloadJSON: successPayload(entry: entry),
+            snapshot: Self.snapshot(of: entry),
+            action: .created
+        )
+    }
+
+    // MARK: - update
+
+    private func updateTransaction(arguments: [String: Any]) throws -> AIToolExecutionResult {
+        let entry = try matchEntry(idText: arguments["transaction_id"] as? String)
+        let kind = (arguments["kind"] as? String).flatMap(EntryKind.init(rawValue:)) ?? entry.kind
+        let amountMinor = try arguments["amount"].map(parseAmount) ?? entry.amountMinor
+
+        var sourceAccount = entry.postings.first(where: { $0.amountMinor < 0 })?.account
+            ?? entry.postings.first?.account
+        var destination = entry.postings.first(where: { $0.amountMinor > 0 })?.account
+        if kind != .transfer { destination = nil }
+
+        if let accountName = arguments["account_name"] as? String, !accountName.isEmpty {
+            let matched = try matchAccount(named: accountName)
+            sourceAccount = matched
+            if kind != .transfer { destination = nil }
+        }
+        if let destinationName = arguments["destination_account_name"] as? String, !destinationName.isEmpty {
+            destination = try matchAccount(named: destinationName, role: "目标账户")
+        }
+        if kind == .transfer, destination == nil || destination?.id == sourceAccount?.id {
+            throw AIToolError("转账需要提供与源账户不同的目标账户")
+        }
+
+        let rawCategory = arguments["category_name"] as? String
+        let category = matchCategory(named: rawCategory, kind: kind)
+        let categoryName = category?.name
+            ?? (rawCategory == nil ? entry.categoryName : rawCategory)
+            ?? defaultCategoryName(for: kind)
+        let occurredAt: Date
+        if arguments["occurred_at"] != nil {
+            occurredAt = try parseOccurredAt(arguments["occurred_at"], fallback: entry.occurredAt)
+        } else {
+            occurredAt = entry.occurredAt
+        }
+        let note = (arguments["note"] as? String) ?? entry.note
+
+        let draft = TransactionDraft(
+            kind: kind,
+            amountMinor: amountMinor,
+            categoryName: categoryName,
+            categorySourceIdentifier: category?.sourceIdentifier ?? entry.categorySourceIdentifier,
+            note: note,
+            occurredAt: occurredAt,
+            sourceAccount: try requireAccount(sourceAccount),
+            destinationAccount: destination,
+            ledger: entry.ledger
+        )
+        let updated = try TransactionWriter.save(draft: draft, editing: entry, in: context)
+        return AIToolExecutionResult(
+            payloadJSON: successPayload(entry: updated),
+            snapshot: Self.snapshot(of: updated),
+            action: .updated
+        )
+    }
+
+    // MARK: - delete
+
+    private func deleteTransaction(arguments: [String: Any]) throws -> AIToolExecutionResult {
+        let entry = try matchEntry(idText: arguments["transaction_id"] as? String)
+        let snapshot = Self.snapshot(of: entry)
+        try TransactionWriter.delete(entry, in: context)
+        return AIToolExecutionResult(
+            payloadJSON: "{\"ok\":true}",
+            snapshot: snapshot,
+            action: .deleted
+        )
+    }
+
+    // MARK: - query
+
+    private func queryTransactions(arguments: [String: Any]) throws -> AIToolExecutionResult {
+        let descriptor = FetchDescriptor<LedgerEntry>(
+            sortBy: [SortDescriptor(\.occurredAt, order: .reverse)]
+        )
+        let entries = try context.fetch(descriptor)
+        let from = parseDate(arguments["date_from"])
+        let to = parseDate(arguments["date_to"])
+        let category = (arguments["category_name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let account = (arguments["account_name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let keyword = (arguments["keyword"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let limit = (arguments["limit"] as? Int) ?? 20
+
+        let filtered = entries.filter { entry in
+            guard entry.status == .confirmed else { return false }
+            if let from, entry.occurredAt < from { return false }
+            if let to, entry.occurredAt > to { return false }
+            if let category, !entry.categoryName.localizedCaseInsensitiveContains(category) { return false }
+            if let keyword, !entry.note.localizedCaseInsensitiveContains(keyword) { return false }
+            if let account {
+                let names = entry.postings.compactMap { $0.account?.name }
+                guard names.contains(where: { $0.localizedCaseInsensitiveContains(account) }) else { return false }
+            }
+            return true
+        }
+
+        let summaries: [[String: Any]] = filtered.prefix(limit).map { entry in
+            [
+                "transaction_id": entry.id.uuidString,
+                "kind": entry.kind.rawValue,
+                "amount": Self.amountString(entry.amountMinor),
+                "category": entry.categoryName,
+                "account": entry.accountDisplayText ?? "",
+                "note": entry.note,
+                "occurred_at": Self.isoFormatter.string(from: entry.occurredAt)
+            ]
+        }
+        let payload: [String: Any] = [
+            "ok": true,
+            "total_matched": filtered.count,
+            "returned": summaries.count,
+            "transactions": summaries
+        ]
+        return AIToolExecutionResult(
+            payloadJSON: Self.encodeJSON(payload),
+            snapshot: nil,
+            action: nil
+        )
+    }
+
+    // MARK: - list
+
+    private func listAccounts() -> AIToolExecutionResult {
+        let accounts = (try? context.fetch(FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
+        let selectable = accounts.filter { !$0.isArchived && $0.isSelectable }
+        let items: [[String: Any]] = selectable.map { account in
+            [
+                "name": account.name,
+                "type": account.typeName,
+                "kind": account.kind.rawValue,
+                "currency": account.currencyCode,
+                "balance": Self.amountString(account.currentBalanceMinor ?? account.openingBalanceMinor)
+            ]
+        }
+        return AIToolExecutionResult(
+            payloadJSON: Self.encodeJSON(["ok": true, "accounts": items]),
+            snapshot: nil,
+            action: nil
+        )
+    }
+
+    private func listCategories(arguments: [String: Any]) throws -> AIToolExecutionResult {
+        let rawKind = (arguments["kind"] as? String) ?? "expense"
+        guard let kind = EntryKind(rawValue: rawKind) else {
+            throw AIToolError("分类类型无效")
+        }
+        let categories = try context.fetch(
+            FetchDescriptor<LedgerCategory>(sortBy: [SortDescriptor(\.sortOrder)])
+        )
+        let names = categories
+            .filter { $0.kind == kind && !$0.isArchived }
+            .sorted { $0.sortOrder < $1.sortOrder }
+            .map { category in
+                if let parentID = category.parentSourceIdentifier,
+                   let parent = categories.first(where: { $0.sourceIdentifier == parentID }) {
+                    return "\(parent.name)/\(category.name)"
+                }
+                return category.name
+            }
+        return AIToolExecutionResult(
+            payloadJSON: Self.encodeJSON(["ok": true, "categories": names]),
+            snapshot: nil,
+            action: nil
+        )
+    }
+
+    // MARK: - System Prompt
+
+    func systemPrompt(defaultAccountID: UUID? = nil) -> String {
+        let allAccounts = (try? context.fetch(FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
+        let accounts = allAccounts.filter { !$0.isArchived && $0.isSelectable }
+        let accountList = accounts.map { "- \($0.name)（\($0.typeName)）" }.joined(separator: "\n")
+
+        let categories = (try? context.fetch(
+            FetchDescriptor<LedgerCategory>(sortBy: [SortDescriptor(\.sortOrder)])
+        )) ?? []
+        let categoryPaths: (EntryKind) -> String = { kind in
+            categories
+                .filter { $0.kind == kind && !$0.isArchived }
+                .sorted { $0.sortOrder < $1.sortOrder }
+                .map { category in
+                    if let parentID = category.parentSourceIdentifier,
+                       let parent = categories.first(where: { $0.sourceIdentifier == parentID }) {
+                        return "- \(parent.name)/\(category.name)"
+                    }
+                    return "- \(category.name)"
+                }
+                .joined(separator: "、")
+        }
+        let accountContext: String
+        if let defaultAccountID, let account = accounts.first(where: { $0.id == defaultAccountID }) {
+            accountContext = "当前从账户详情进入，默认账户为：\(account.name)。新增支出、收入时，用户未指定账户就使用此账户；用户明确指定其他账户时，以用户指定为准。转账必须明确转出与转入账户，不能确定当前账户的方向时先询问。"
+        } else {
+            accountContext = ""
+        }
+        let nowText = Self.displayFormatter.string(from: .now)
+
+        return """
+        你是记账 App 内置的 AI 记账助手，当前时间：\(nowText)。
+        你通过调用工具帮用户记账：创建、修改、删除、查询流水。请遵守：
+        1. 用户的记账意图要立刻调用工具执行，不要反复确认；金额、账户或分类无法确定时才追问。
+        2. account_name 必须使用用户已有账户名（见下方账户列表），category_name 必须优先使用下方分类路径中的名称。用户说出子分类时，必须选择对应子分类，不能只选择父分类或其他相近分类。
+        3. 金额单位是元。用户明确说出日期或时间时，必须把换算后的完整时间写入 occurred_at，不能省略；使用 ISO8601 格式并保留时区偏移，例如 2026-09-06T20:30:00+08:00。只有用户没有指定时间时才省略 occurred_at。
+        4. 查询类请求先调用 query_transactions，再用中文总结结果。
+        5. 回复简洁自然，成功创建后向用户简述金额、分类、账户和备注。
+        6. 用中文回复。
+
+        \(accountContext)
+
+        用户账户：
+        \(accountList)
+
+        支出分类：
+        \(categoryPaths(.expense))
+        收入分类：
+        \(categoryPaths(.income))
+        如果需要的分类不在列表中，可调用 list_categories 查看子分类。
+        """
+    }
+
+    // MARK: - Matching Helpers
+
+    private func matchAccount(named raw: String?, role: String = "账户") throws -> Account {
+        guard let raw, !raw.isEmpty else { throw AIToolError("请告诉我使用哪个\(role)") }
+        let accounts = try context.fetch(FetchDescriptor<Account>())
+        let selectable = accounts.filter { !$0.isArchived && $0.isSelectable }
+        let normalized = Self.normalize(raw)
+        if let exact = selectable.first(where: { Self.normalize($0.name) == normalized }) {
+            return exact
+        }
+        if let contains = selectable.first(where: {
+            Self.normalize($0.name).contains(normalized) || normalized.contains(Self.normalize($0.name))
+        }) {
+            return contains
+        }
+        throw AIToolError("找不到名为「\(raw)」的账户")
+    }
+
+    private func matchCategory(named raw: String?, kind: EntryKind) -> LedgerCategory? {
+        guard let raw, !raw.isEmpty else { return nil }
+        let categories = (try? context.fetch(FetchDescriptor<LedgerCategory>())) ?? []
+        let pool = categories.filter { $0.kind == kind && !$0.isArchived }
+        let normalized = Self.normalize(raw)
+        if let exactPath = pool.first(where: { category in
+            Self.normalize(categoryPath(for: category, categories: pool)) == normalized
+        }) {
+            return exactPath
+        }
+        if let exact = pool.first(where: { Self.normalize($0.name) == normalized }) {
+            return exact
+        }
+        return pool.first(where: {
+            Self.normalize($0.name).contains(normalized) || normalized.contains(Self.normalize($0.name))
+        })
+    }
+
+    private func categoryPath(for category: LedgerCategory, categories: [LedgerCategory]) -> String {
+        guard let parentID = category.parentSourceIdentifier,
+              let parent = categories.first(where: { $0.sourceIdentifier == parentID }) else {
+            return category.name
+        }
+        return "\(parent.name)/\(category.name)"
+    }
+
+    private func matchEntry(idText: String?) throws -> LedgerEntry {
+        guard let idText, let id = UUID(uuidString: idText) else {
+            throw AIToolError("缺少有效的 transaction_id")
+        }
+        let descriptor = FetchDescriptor<LedgerEntry>(
+            predicate: #Predicate { $0.id == id }
+        )
+        guard let entry = try context.fetch(descriptor).first else {
+            throw AIToolError("找不到对应的流水")
+        }
+        return entry
+    }
+
+    private func requireAccount(_ account: Account?) throws -> Account {
+        guard let account else { throw AIToolError("流水缺少有效账户") }
+        return account
+    }
+
+    // MARK: - Parsing Helpers
+
+    private func parseKind(_ raw: Any?) throws -> EntryKind {
+        guard let text = raw as? String, let kind = EntryKind(rawValue: text) else {
+            throw AIToolError("流水类型无效")
+        }
+        return kind
+    }
+
+    private func parseAmount(_ raw: Any?) throws -> Int64 {
+        let value: Double?
+        if let number = raw as? Double {
+            value = number
+        } else if let number = raw as? Int {
+            value = Double(number)
+        } else if let text = raw as? String {
+            value = Double(text.replacingOccurrences(of: ",", with: ""))
+        } else {
+            value = nil
+        }
+        guard let value, value > 0 else { throw AIToolError("金额无效") }
+        return Int64((value * 100).rounded())
+    }
+
+    private func parseDate(_ raw: Any?) -> Date? {
+        guard let text = raw as? String, !text.isEmpty else { return nil }
+        if let date = Self.isoFormatter.date(from: text) { return date }
+        if let date = Self.isoFormatterNoFraction.date(from: text) { return date }
+        for formatter in Self.localDateFormatters {
+            if let date = formatter.date(from: text) { return date }
+        }
+        return nil
+    }
+
+    private func parseOccurredAt(_ raw: Any?, fallback: Date = .now) throws -> Date {
+        guard let text = raw as? String,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return fallback
+        }
+        guard let date = parseDate(text) else {
+            throw AIToolError("发生时间格式无效，请使用 ISO8601，例如 2026-09-06T20:30:00+08:00")
+        }
+        return date
+    }
+
+    private func defaultCategoryName(for kind: EntryKind) -> String {
+        switch kind {
+        case .expense: "其他"
+        case .income: "其他收入"
+        case .transfer: "转账"
+        case .refund: "退款"
+        case .adjustment: "调整"
+        }
+    }
+
+    // MARK: - Payload Helpers
+
+    static func snapshot(of entry: LedgerEntry) -> AITransactionSnapshot {
+        let source = entry.postings.first(where: { $0.amountMinor < 0 })?.account
+            ?? entry.postings.first?.account
+        let destination = entry.kind == .transfer
+            ? entry.postings.first(where: { $0.amountMinor > 0 })?.account
+            : nil
+        return AITransactionSnapshot(
+            id: entry.id,
+            kind: entry.kind,
+            amountMinor: entry.amountMinor,
+            categoryName: entry.categoryName,
+            accountDisplayText: entry.accountDisplayText ?? "",
+            note: entry.note,
+            occurredAt: entry.occurredAt,
+            sourceAccountID: source?.id,
+            destinationAccountID: destination?.id,
+            ledgerID: entry.ledger?.id,
+            categorySourceIdentifier: entry.categorySourceIdentifier
+        )
+    }
+
+    private func successPayload(entry: LedgerEntry) -> String {
+        Self.encodeJSON([
+            "ok": true,
+            "transaction_id": entry.id.uuidString,
+            "kind": entry.kind.rawValue,
+            "amount": Self.amountString(entry.amountMinor),
+            "category": entry.categoryName,
+            "account": entry.accountDisplayText ?? "",
+            "note": entry.note
+        ])
+    }
+
+    private func failure(_ message: String) -> AIToolExecutionResult {
+        AIToolExecutionResult(
+            payloadJSON: Self.encodeJSON(["ok": false, "error": message]),
+            snapshot: nil,
+            action: nil
+        )
+    }
+
+    static func encodeJSON(_ object: Any) -> String {
+        guard JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object) else {
+            return "{\"ok\":false,\"error\":\"内部序列化失败\"}"
+        }
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }
+
+    static func normalize(_ text: String) -> String {
+        text.replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "\u{3000}", with: "")
+    }
+
+    static func amountString(_ minor: Int64) -> String {
+        String(format: "%.2f", Double(minor) / 100.0)
+    }
+
+    static let isoFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
+    static let isoFormatterNoFraction: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    static let displayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy年M月d日 EEEE HH:mm"
+        return formatter
+    }()
+
+    static let localDateFormatters: [DateFormatter] = {
+        [
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd'T'HH:mm",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd HH:mm",
+            "yyyy-MM-dd"
+        ].map { format in
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = .current
+            formatter.dateFormat = format
+            return formatter
+        }
+    }()
+}
+
+struct AIToolError: Error {
+    let message: String
+
+    init(_ message: String) {
+        self.message = message
+    }
+}

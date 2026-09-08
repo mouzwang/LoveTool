@@ -1,0 +1,323 @@
+import SwiftData
+import SwiftUI
+import UIKit
+
+struct AccountCreationFlowView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var path: [AccountCreationRoute] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            AccountTypePickerView { option in
+                if option.needsBankSelection {
+                    path.append(.bankSelection(option))
+                } else {
+                    path.append(.accountForm(option, nil))
+                }
+            }
+            .navigationDestination(for: AccountCreationRoute.self) { route in
+                switch route {
+                case .bankSelection(let option):
+                    BankSelectionView(option: option) { bank in
+                        path.append(.accountForm(option, bank))
+                    }
+                case .accountForm(let option, let bank):
+                    AccountFormView(option: option, bank: bank) {
+                        dismiss()
+                    }
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+enum AccountCreationRoute: Hashable {
+    case bankSelection(AccountTypeOption)
+    case accountForm(AccountTypeOption, BankOption?)
+}
+
+private struct AccountIconView: View {
+    let systemSymbol: String
+    let colorHex: String
+    let brandAssetName: String?
+    let size: CGFloat
+
+    var body: some View {
+        if let brandAssetName, shouldRenderAsset(named: brandAssetName) {
+            Image(brandAssetName)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+        } else {
+            Image(systemName: fallbackSymbol)
+                .font(.system(size: size * 0.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(Color(hex: colorHex), in: Circle())
+        }
+    }
+
+    private var fallbackSymbol: String {
+        systemSymbol.hasPrefix("bank-") ? "building.columns" : systemSymbol
+    }
+
+    private func shouldRenderAsset(named assetName: String) -> Bool {
+        assetName.hasPrefix("bank-logo-") || UIImage(named: assetName) != nil
+    }
+}
+
+struct LedgerAccountIconView: View {
+    private let accountName: String
+    private let typeName: String
+    private let systemSymbol: String
+    private let colorHex: String
+    let size: CGFloat
+
+    init(account: Account, size: CGFloat) {
+        self.accountName = account.name
+        self.typeName = account.typeName
+        self.systemSymbol = account.systemSymbol
+        self.colorHex = account.colorHex
+        self.size = size
+    }
+
+    init(account: TransactionAccountSnapshot, size: CGFloat) {
+        self.accountName = account.name
+        self.typeName = account.typeName
+        self.systemSymbol = account.systemSymbol
+        self.colorHex = account.colorHex
+        self.size = size
+    }
+
+    var body: some View {
+        if let assetName = LedgerAccountIconResolver.assetName(name: accountName, typeName: typeName, systemSymbol: systemSymbol),
+           assetName.hasPrefix("bank-logo-") || UIImage(named: assetName) != nil {
+            Image(assetName)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+        } else {
+            Image(systemName: fallbackSymbol)
+                .font(.system(size: size * 0.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(Color(hex: colorHex), in: Circle())
+        }
+    }
+
+    private var fallbackSymbol: String {
+        systemSymbol.hasPrefix("bank-") ? "building.columns" : systemSymbol
+    }
+}
+
+enum LedgerAccountIconResolver {
+    static func assetName(for account: Account) -> String? {
+        assetName(name: account.name, typeName: account.typeName, systemSymbol: account.systemSymbol)
+    }
+
+    static func assetName(name: String, typeName: String, systemSymbol: String) -> String? {
+        if let bank = BankOption.allBanks.first(where: { $0.name == name }) {
+            return bank.brandAssetName
+        }
+        if let option = AccountTypeOption.all.first(where: { $0.name == typeName }) {
+            return option.brandAssetName
+        }
+        if let bank = BankOption.allBanks.first(where: { $0.name == typeName }) {
+            return bank.brandAssetName
+        }
+        if systemSymbol.hasPrefix("account-type-") {
+            return systemSymbol
+        }
+        return nil
+    }
+
+
+}
+
+private struct BankSelectionView: View {
+    let option: AccountTypeOption
+    let onSelect: (BankOption) -> Void
+
+    var body: some View {
+        List {
+            Section("常用银行") {
+                ForEach(BankOption.common) { bank in
+                    Button { onSelect(bank) } label: {
+                        HStack(spacing: 14) {
+                            AccountIconView(systemSymbol: "building.columns", colorHex: bank.colorHex, brandAssetName: bank.brandAssetName, size: 38)
+                            Text(bank.name)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+            }
+            ForEach(BankOption.groupedByLetter, id: \.letter) { group in
+                Section(group.letter) {
+                    ForEach(group.banks) { bank in
+                        Button { onSelect(bank) } label: {
+                            HStack(spacing: 14) {
+                                AccountIconView(systemSymbol: "building.columns", colorHex: bank.colorHex, brandAssetName: bank.brandAssetName, size: 38)
+                                Text(bank.name)
+                                    .foregroundStyle(.primary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle(option.name)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct AccountTypePickerView: View {
+    let onSelect: (AccountTypeOption) -> Void
+
+    var body: some View {
+        List {
+            ForEach(AccountGroup.allCases) { group in
+                Section(group.title) {
+                    ForEach(AccountTypeOption.all.filter { $0.group == group }) { option in
+                        Button {
+                            onSelect(option)
+                        } label: {
+                            HStack(spacing: 14) {
+                                AccountIconView(systemSymbol: option.systemSymbol, colorHex: option.colorHex, brandAssetName: option.brandAssetName, size: 38)
+                                Text(option.name)
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("选择类型")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct AccountFormView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \Ledger.sortOrder) private var ledgers: [Ledger]
+
+    let option: AccountTypeOption
+    let bank: BankOption?
+    let onSaved: () -> Void
+
+    @State private var name = ""
+    @State private var note = ""
+    @State private var openingBalance = "0"
+    @State private var currencyCode = "CNY"
+    @State private var includesInNetWorth = true
+    @State private var isSelectable = true
+    @State private var validationMessage: String?
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 14) {
+                    AccountIconView(systemSymbol: bank?.brandAssetName ?? option.systemSymbol, colorHex: bank?.colorHex ?? option.colorHex, brandAssetName: bank?.brandAssetName ?? option.brandAssetName, size: 42)
+                    Text(bank?.name ?? option.name)
+                        .font(.headline)
+                }
+            }
+
+            Section {
+                TextField("账户名称", text: $name)
+                    .accessibilityIdentifier("account-name-field")
+                TextField("账户备注（可不填）", text: $note, axis: .vertical)
+            }
+
+            Section {
+                TextField("账户余额", text: $openingBalance)
+                    .keyboardType(.decimalPad)
+                    .accessibilityIdentifier("account-balance-field")
+                Picker("账户币种", selection: $currencyCode) {
+                    Text("人民币 (CNY)").tag("CNY")
+                    Text("美元 (USD)").tag("USD")
+                    Text("港币 (HKD)").tag("HKD")
+                }
+                Toggle("计入总资产", isOn: $includesInNetWorth)
+            }
+
+            Section {
+                Toggle("记账时可被选择", isOn: $isSelectable)
+            }
+
+            if let validationMessage {
+                Section {
+                    Text(validationMessage)
+                        .foregroundStyle(AppTheme.expense)
+                }
+            }
+        }
+        .navigationTitle("添加账户")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存", action: save)
+                    .fontWeight(.semibold)
+                    .accessibilityIdentifier("save-account-button")
+            }
+        }
+    }
+
+    private func save() {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            validationMessage = "请输入账户名称"
+            return
+        }
+        guard let balanceMinor = MoneyValue.minorUnits(from: openingBalance) else {
+            validationMessage = "请输入正确的账户余额"
+            return
+        }
+
+        let ledger: Ledger
+        if let existing = ledgers.first(where: { !$0.isArchived }) {
+            ledger = existing
+        } else {
+            ledger = Ledger(name: "默认账本", currencyCode: currencyCode)
+            modelContext.insert(ledger)
+        }
+
+        let account = Account(
+            name: trimmedName,
+            note: note.trimmingCharacters(in: .whitespacesAndNewlines),
+            kind: option.kind,
+            group: option.group,
+            typeName: bank?.name ?? option.name,
+            systemSymbol: bank?.brandAssetName ?? option.systemSymbol,
+            colorHex: bank?.colorHex ?? option.colorHex,
+            currencyCode: currencyCode,
+            openingBalanceMinor: balanceMinor,
+            includesInNetWorth: includesInNetWorth,
+            isSelectable: isSelectable,
+            sortOrder: ledgers.flatMap(\.accounts).count,
+            ledger: ledger
+        )
+        modelContext.insert(account)
+
+        do {
+            try ChangeJournal.recordAccount(account, op: .upsert, in: modelContext)
+            try modelContext.save()
+            onSaved()
+        } catch {
+            validationMessage = "保存失败：\(error.localizedDescription)"
+        }
+    }
+}

@@ -1,0 +1,256 @@
+import Foundation
+import SwiftData
+
+enum ChangeJournal {
+    static var localHandlers: [(ChangeEnvelope) -> Void] = []
+
+    @discardableResult
+    static func recordEntry(_ entry: LedgerEntry, op: SyncOp, in context: ModelContext, deviceID: UUID = LocalDeviceIdentity.id) throws -> ChangeEnvelope {
+        let payload: Data
+        if op == .delete {
+            payload = Data()
+        } else {
+            payload = try SyncJSON.encode(snapshot(for: entry))
+        }
+        return try append(
+            entityType: .entry,
+            entityID: entry.id,
+            op: op,
+            payload: payload,
+            in: context,
+            deviceID: deviceID
+        )
+    }
+
+    @discardableResult
+    static func recordAccount(_ account: Account, op: SyncOp, in context: ModelContext, deviceID: UUID = LocalDeviceIdentity.id) throws -> ChangeEnvelope {
+        let payload = op == .delete ? Data() : try SyncJSON.encode(snapshot(for: account))
+        return try append(
+            entityType: .account,
+            entityID: account.id,
+            op: op,
+            payload: payload,
+            in: context,
+            deviceID: deviceID
+        )
+    }
+
+    @discardableResult
+    static func recordLedger(_ ledger: Ledger, op: SyncOp = .upsert, in context: ModelContext, deviceID: UUID = LocalDeviceIdentity.id) throws -> ChangeEnvelope {
+        let payload = try SyncJSON.encode(snapshot(for: ledger))
+        return try append(
+            entityType: .ledger,
+            entityID: ledger.id,
+            op: op,
+            payload: payload,
+            in: context,
+            deviceID: deviceID
+        )
+    }
+
+    @discardableResult
+    static func recordCategory(_ category: LedgerCategory, op: SyncOp = .upsert, in context: ModelContext, deviceID: UUID = LocalDeviceIdentity.id) throws -> ChangeEnvelope {
+        let payload = try SyncJSON.encode(snapshot(for: category))
+        return try append(
+            entityType: .category,
+            entityID: category.id,
+            op: op,
+            payload: payload,
+            in: context,
+            deviceID: deviceID
+        )
+    }
+
+    static func snapshotExistingStore(in context: ModelContext, deviceID: UUID = LocalDeviceIdentity.id) throws {
+        for ledger in try context.fetch(FetchDescriptor<Ledger>()) {
+            try recordLedger(ledger, in: context, deviceID: deviceID)
+        }
+        for account in try context.fetch(FetchDescriptor<Account>()) {
+            try recordAccount(account, op: .upsert, in: context, deviceID: deviceID)
+        }
+        for category in try context.fetch(FetchDescriptor<LedgerCategory>()) {
+            try recordCategory(category, in: context, deviceID: deviceID)
+        }
+        for entry in try context.fetch(FetchDescriptor<LedgerEntry>()) {
+            try recordEntry(entry, op: .upsert, in: context, deviceID: deviceID)
+        }
+        try context.save()
+    }
+
+    static func backfillMissing(in context: ModelContext, deviceID: UUID = LocalDeviceIdentity.id) throws {
+        let existingIDs = Set(try context.fetch(FetchDescriptor<ChangeEvent>()).map(\.entityID))
+        var didRecord = false
+        for ledger in try context.fetch(FetchDescriptor<Ledger>()) where !existingIDs.contains(ledger.id) {
+            try recordLedger(ledger, in: context, deviceID: deviceID)
+            didRecord = true
+        }
+        for account in try context.fetch(FetchDescriptor<Account>()) where !existingIDs.contains(account.id) {
+            try recordAccount(account, op: .upsert, in: context, deviceID: deviceID)
+            didRecord = true
+        }
+        for category in try context.fetch(FetchDescriptor<LedgerCategory>()) where !existingIDs.contains(category.id) {
+            try recordCategory(category, in: context, deviceID: deviceID)
+            didRecord = true
+        }
+        for entry in try context.fetch(FetchDescriptor<LedgerEntry>()) where !existingIDs.contains(entry.id) {
+            try recordEntry(entry, op: .upsert, in: context, deviceID: deviceID)
+            didRecord = true
+        }
+        if didRecord { try context.save() }
+    }
+
+    static func events(after clock: UInt64, in context: ModelContext) throws -> [ChangeEnvelope] {
+        var descriptor = FetchDescriptor<ChangeEvent>(
+            predicate: #Predicate { $0.logicalClock > clock },
+            sortBy: [SortDescriptor(\ChangeEvent.logicalClock)]
+        )
+        return try context.fetch(descriptor).map(\.envelope)
+    }
+
+    static func highestClock(in context: ModelContext) throws -> UInt64 {
+        var descriptor = FetchDescriptor<ChangeEvent>(sortBy: [SortDescriptor(\ChangeEvent.logicalClock, order: .reverse)])
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first?.logicalClock ?? 0
+    }
+
+    private static func append(
+        entityType: SyncEntityType,
+        entityID: UUID,
+        op: SyncOp,
+        payload: Data,
+        in context: ModelContext,
+        deviceID: UUID
+    ) throws -> ChangeEnvelope {
+        let clock = try nextClock(in: context, deviceID: deviceID)
+        let envelope = ChangeEnvelope(
+            eventID: UUID(),
+            deviceID: deviceID,
+            logicalClock: clock,
+            createdAt: .now,
+            entityType: entityType,
+            entityID: entityID,
+            op: op,
+            payload: payload
+        )
+        context.insert(ChangeEvent(envelope: envelope, originRaw: "local"))
+        for handler in localHandlers { handler(envelope) }
+        return envelope
+    }
+
+    private static func nextClock(in context: ModelContext, deviceID: UUID) throws -> UInt64 {
+        let state = try clockState(in: context, deviceID: deviceID)
+        state.lamport += 1
+        return state.lamport
+    }
+
+    static func clockState(in context: ModelContext, deviceID: UUID) throws -> SyncClockState {
+        var descriptor = FetchDescriptor<SyncClockState>(predicate: #Predicate { $0.id == "local" })
+        descriptor.fetchLimit = 1
+        if let existing = try context.fetch(descriptor).first {
+            return existing
+        }
+        let created = SyncClockState(deviceID: deviceID)
+        context.insert(created)
+        return created
+    }
+
+    static func witness(_ remoteClock: UInt64, in context: ModelContext, deviceID: UUID) throws {
+        let state = try clockState(in: context, deviceID: deviceID)
+        state.lamport = max(state.lamport, remoteClock)
+    }
+
+    static func snapshot(for ledger: Ledger) -> LedgerSnapshot {
+        LedgerSnapshot(
+            id: ledger.id,
+            sourceIdentifier: ledger.sourceIdentifier,
+            name: ledger.name,
+            currencyCode: ledger.currencyCode,
+            isArchived: ledger.isArchived,
+            sortOrder: ledger.sortOrder,
+            createdAt: ledger.createdAt,
+            updatedAt: ledger.updatedAt
+        )
+    }
+
+    static func snapshot(for account: Account) -> AccountSnapshot {
+        AccountSnapshot(
+            id: account.id,
+            sourceIdentifier: account.sourceIdentifier,
+            sourceStatus: account.sourceStatus,
+            name: account.name,
+            note: account.note,
+            kindRaw: account.kindRaw,
+            groupRaw: account.groupRaw,
+            typeName: account.typeName,
+            systemSymbol: account.systemSymbol,
+            colorHex: account.colorHex,
+            currencyCode: account.currencyCode,
+            openingBalanceMinor: account.openingBalanceMinor,
+            currentBalanceMinor: account.currentBalanceMinor,
+            includesInNetWorth: account.includesInNetWorth,
+            isSelectable: account.isSelectable,
+            isArchived: account.isArchived,
+            sortOrder: account.sortOrder,
+            createdAt: account.createdAt,
+            updatedAt: account.updatedAt,
+            ledgerID: account.ledger?.id
+        )
+    }
+
+    static func snapshot(for category: LedgerCategory) -> CategorySnapshot {
+        CategorySnapshot(
+            id: category.id,
+            sourceIdentifier: category.sourceIdentifier,
+            parentSourceIdentifier: category.parentSourceIdentifier,
+            sourceType: category.sourceType,
+            sourceLevel: category.sourceLevel,
+            name: category.name,
+            kindRaw: category.kindRaw,
+            systemSymbol: category.systemSymbol,
+            colorHex: category.colorHex,
+            sortOrder: category.sortOrder,
+            isArchived: category.isArchived,
+            ledgerID: category.ledger?.id
+        )
+    }
+
+    static func snapshot(for entry: LedgerEntry) -> EntrySnapshot {
+        let accounts = Dictionary(grouping: entry.postings.compactMap(\.account), by: \.id).compactMap(\.value.first)
+        return EntrySnapshot(
+            id: entry.id,
+            sourceIdentifier: entry.sourceIdentifier,
+            sourceStatus: entry.sourceStatus,
+            sourceType: entry.sourceType,
+            categorySourceIdentifier: entry.categorySourceIdentifier,
+            tagSourceIdentifiersJSON: entry.tagSourceIdentifiersJSON,
+            kindRaw: entry.kindRaw,
+            statusRaw: entry.statusRaw,
+            amountMinor: entry.amountMinor,
+            originalAmountMinor: entry.originalAmountMinor,
+            discountMinor: entry.discountMinor,
+            currencyCode: entry.currencyCode,
+            categoryName: entry.categoryName,
+            accountDisplayText: entry.accountDisplayText,
+            note: entry.note,
+            occurredAt: entry.occurredAt,
+            createdAt: entry.createdAt,
+            updatedAt: entry.updatedAt,
+            ledgerID: entry.ledger?.id,
+            postings: entry.postings.map { posting in
+                PostingSnapshot(
+                    id: posting.id,
+                    amountMinor: posting.amountMinor,
+                    currencyCode: posting.currencyCode,
+                    createdAt: posting.createdAt,
+                    accountID: posting.account?.id ?? posting.accountIdentifier,
+                    entryStatusRaw: posting.entryStatusRaw,
+                    entryKindRaw: posting.entryKindRaw,
+                    entryCategoryName: posting.entryCategoryName,
+                    occurredAt: posting.occurredAt
+                )
+            },
+            accounts: accounts.map(snapshot(for:)),
+            ledger: entry.ledger.map(snapshot(for:))
+        )
+    }
+}

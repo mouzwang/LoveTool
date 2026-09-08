@@ -1,0 +1,13 @@
+{
+  "images" : [
+    {
+      "filename" : "account-type-tng-ewallet.png",
+      "idiom" : "universal",
+      "scale" : "1x"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

@@ -1,0 +1,25 @@
+# Build products & cache
+.build/
+DerivedData/
+*.build/
+
+# User-specific Xcode files
+*.xcuserdata/
+*.xcuserdatad/
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+
+# macOS system files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# Editor & temporary files
+*.swp
+*~

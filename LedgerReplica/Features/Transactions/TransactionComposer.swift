@@ -1,0 +1,826 @@
+import Observation
+import SwiftData
+import SwiftUI
+import UIKit
+
+struct TransactionKindIconView: View {
+    let kind: EntryKind
+    var size: CGFloat = 28
+
+    var body: some View {
+        Group {
+            if kind == .transfer {
+                CompactTransferArrows()
+                    .stroke(style: StrokeStyle(lineWidth: size * 0.085, lineCap: .round, lineJoin: .round))
+                    .frame(width: size, height: size)
+            } else {
+                Image(systemName: symbolName)
+                    .font(.system(size: size))
+            }
+        }
+            .foregroundStyle(tint)
+            .accessibilityHidden(true)
+    }
+
+    private var symbolName: String {
+        switch kind {
+        case .income: "arrow.down.circle.fill"
+        case .transfer: "arrow.left.arrow.right.circle.fill"
+        case .refund: "arrow.uturn.backward.circle.fill"
+        case .adjustment: "equal.circle.fill"
+        case .expense: "takeoutbag.and.cup.and.straw.fill"
+        }
+    }
+
+    private var tint: Color {
+        switch kind {
+        case .income, .refund: AppTheme.income
+        case .transfer: AppTheme.transfer
+        case .adjustment: AppTheme.secondaryText
+        case .expense: AppTheme.expense
+        }
+    }
+}
+
+/// Keeps the arrows inside the original circular icon's footprint, without its fill.
+private struct CompactTransferArrows: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + rect.width * x / 28, y: rect.minY + rect.height * y / 28)
+        }
+        path.move(to: point(6, 9))
+        path.addLine(to: point(22, 9))
+        path.move(to: point(18, 5))
+        path.addLine(to: point(22, 9))
+        path.addLine(to: point(18, 13))
+        path.move(to: point(22, 19))
+        path.addLine(to: point(6, 19))
+        path.move(to: point(10, 15))
+        path.addLine(to: point(6, 19))
+        path.addLine(to: point(10, 23))
+        return path
+    }
+}
+
+/// Additional metadata must not move the icon below the title/time block.
+extension VerticalAlignment {
+    private enum TransactionSummaryCenter: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat {
+            context[VerticalAlignment.center]
+        }
+    }
+    static let transactionSummaryCenter = VerticalAlignment(TransactionSummaryCenter.self)
+}
+
+/// Uses the same category mapping as the composer, including imported subcategories.
+struct TransactionCategoryIconView: View {
+    let entry: LedgerEntry
+    @Query private var categories: [LedgerCategory]
+
+    init(entry: LedgerEntry) {
+        self.entry = entry
+        let sourceID = entry.categorySourceIdentifier
+        let name = entry.categoryName
+        let kind = entry.kindRaw
+        _categories = Query(filter: #Predicate<LedgerCategory> { category in
+            category.kindRaw == kind &&
+                ((sourceID != nil && category.sourceIdentifier == sourceID) || category.name == name)
+        })
+    }
+
+    private var icon: CategoryIcon {
+        let scoped = categories.filter { $0.ledger == nil || $0.ledger?.id == entry.ledger?.id }
+        let category = scoped.first { entry.categorySourceIdentifier != nil && $0.sourceIdentifier == entry.categorySourceIdentifier }
+            ?? scoped.first { $0.name == entry.categoryName }
+        return CategorySymbolResolver.icon(
+            for: category?.name ?? entry.categoryName,
+            parentName: nil,
+            sourceIdentifier: category?.sourceIdentifier ?? entry.categorySourceIdentifier,
+            storedSymbol: category?.systemSymbol ?? "",
+            kind: entry.kind
+        )
+    }
+
+    var body: some View {
+        Group {
+            if entry.kind == .expense || entry.kind == .income {
+                CategoryIconView(assetName: icon.assetName, systemSymbol: icon.systemSymbol, renderingMode: .template)
+                    .font(.system(size: 28))
+                    .foregroundStyle(entry.kind == .expense ? AppTheme.expense : AppTheme.income)
+            } else {
+                TransactionKindIconView(kind: entry.kind)
+            }
+        }
+        .frame(width: 28, height: 28)
+        .accessibilityHidden(true)
+    }
+}
+
+struct TransactionLedgerSnapshot: Identifiable, Hashable {
+    let id: UUID
+    let name: String
+}
+
+struct TransactionAccountSnapshot: Identifiable, Hashable {
+    let id: UUID
+    let name: String
+    let typeName: String
+    let systemSymbol: String
+    let colorHex: String
+    let currencyCode: String
+    let balanceMinor: Int64
+    let isArchived: Bool
+    let isSelectable: Bool
+    let ledgerID: UUID?
+}
+
+struct TransactionCategorySnapshot: Identifiable, Hashable {
+    let id: UUID
+    let sourceIdentifier: String?
+    let parentSourceIdentifier: String?
+    let sourceLevel: Int
+    let name: String
+    let kind: EntryKind
+    let displayAssetName: String?
+    let displaySymbol: String
+    let sortOrder: Int
+    let isArchived: Bool
+    let ledgerID: UUID?
+}
+
+struct CategoryIcon: Hashable {
+    let assetName: String?
+    let systemSymbol: String
+}
+
+struct CategoryIconView: View {
+    let assetName: String?
+    let systemSymbol: String
+    var renderingMode: Image.TemplateRenderingMode = .original
+
+    var body: some View {
+        Group {
+            if let image = resolvedImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .renderingMode(renderingMode)
+                    .scaledToFit()
+            } else {
+                Image(systemName: systemSymbol)
+            }
+        }
+    }
+
+    private var resolvedImage: UIImage? {
+        guard let assetName else { return nil }
+
+        // CategoryAssets are copied as loose PNG resources rather than an
+        // asset catalog. Resolve them from the app bundle explicitly so the
+        // same mapping works on device as well as in previews/simulator.
+        if let image = UIImage(named: assetName, in: Bundle.main, compatibleWith: nil) {
+            return image
+        }
+        let resourcePaths = [
+            Bundle.main.path(forResource: assetName, ofType: "png"),
+            Bundle.main.path(forResource: assetName, ofType: "png", inDirectory: "CategoryAssets"),
+            Bundle.main.resourceURL?.appendingPathComponent("\(assetName).png").path,
+            Bundle.main.resourceURL?.appendingPathComponent("CategoryAssets/\(assetName).png").path
+        ].compactMap { $0 }
+
+        for path in resourcePaths {
+            if let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+               let image = UIImage(data: data, scale: UIScreen.main.scale) {
+                return image
+            }
+        }
+
+        // Keep the resolver resilient to Xcode's resource-flattening behavior:
+        // enumerate the bundle once when a direct lookup cannot find a file.
+        let candidateURLs = (Bundle.main.urls(forResourcesWithExtension: "png", subdirectory: nil) ?? [])
+            + (Bundle.main.urls(forResourcesWithExtension: "png", subdirectory: "CategoryAssets") ?? [])
+        if let url = candidateURLs.first(where: { $0.deletingPathExtension().lastPathComponent == assetName }) {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return UIImage(data: data, scale: UIScreen.main.scale)
+        }
+        return nil
+    }
+}
+
+enum CategorySymbolResolver {
+    // 分类图标映射：由 work/category-icon-fix/build_map.py 从 iCost 原始迁移数据
+    // (icost-migration-v1.json) 与原 App Assets.car 素材自动生成，覆盖全部 219 个分类。
+    private static let sourceAssetNames: [String: String] = [
+        "0food": "餐饮", // expense 一级 餐饮
+        "0shop": "shop_3", // expense 一级 购物
+        "0apparel": "icon_146", // expense 一级 服饰
+        "0dailyuse": "icon_45", // expense 一级 日用
+        "0digital": "digital_6", // expense 一级 数码
+        "0beauty": "icon_46", // expense 一级 美妆
+        "0skincare": "护肤", // expense 一级 护肤
+        "0software": "digital_1", // expense 一级 应用软件
+        "0house": "住房", // expense 一级 住房
+        "0transportation": "icon_83", // expense 一级 交通
+        "0entertainment": "icon_115", // expense 一级 娱乐
+        "0health": "health_7", // expense 一级 医疗
+        "0communication": "通讯", // expense 一级 通讯
+        "0car": "icon_80", // expense 一级 汽车
+        "0study": "icon_76", // expense 一级 学习
+        "0work": "icon_71", // expense 一级 办公
+        "0sport": "icon_98", // expense 一级 运动
+        "0social": "社交", // expense 一级 社交
+        "0favor": "icon_127", // expense 一级 人情
+        "0parenting": "icon_124", // expense 一级 育儿
+        "0pet": "icon_144", // expense 一级 宠物
+        "0travel": "icon_96", // expense 一级 旅行
+        "0vacation": "度假", // expense 一级 度假
+        "0alcohol": "icon_35", // expense 一级 烟酒
+        "0lottery": "彩票", // expense 一级 彩票
+        "F6D378C4-0E6C-43F5-A8B3-61CD5931BE42": "icon_2", // expense 一级 其他
+        "983B7255-331E-4E1D-979F-D51DB0936BC8": "food_89", // expense 一级 食品酒水
+        "6A527FF6-E9BF-4B1C-BAA9-4D899EE7A714": "icon_130", // expense 一级 人情费用
+        "8C718688-A156-4518-914D-30DDCC0A35A2": "health_12", // expense 一级 金融保险
+        "D2CA1D02-0AF0-4170-95D4-F34334CFC9C1": "icon_19", // expense 一级 筹备婚礼
+        "D7D9D56B-501B-4E7C-8C6F-298B321E5DA6": "icon_121", // expense 一级 购物消费
+        "F7D88230-51E8-46D3-BAE8-4D9C3D8F51D5": "travel_2", // expense 一级 出差旅游
+        "78DC8432-BD04-4309-8BB6-28D078E60F2B": "icon_80", // expense 一级 行车交通
+        "80A6322A-615B-4B79-90A8-0436A449C7CA": "icon_115", // expense 一级 休闲娱乐
+        "C69BD5FC-53BB-48E9-9709-0F6C9809C631": "health_1", // expense 一级 医疗教育
+        "07B74B0C-7241-4DAA-B045-F14D3198D52C": "icon_97", // expense 一级 居家生活
+        "009459AC-5ED9-49B9-8DFD-1EDFAC6BBC40": "icon_2", // expense 一级 其他杂项
+        "CF001907-FD07-4982-AD49-B6BA3CE967DF": "icon_91", // expense 一级 交流通讯
+        "FB59E6B3-DCFB-4106-A457-6AB473D6FCCE": "icon_2", // expense 一级 初始化
+        "0threemeals": "food_17", // expense 二级/餐饮 三餐
+        "0book": "书籍", // expense 二级/学习 书籍
+        "0bus": "icon_151", // expense 二级/交通 公交
+        "0family": "家人", // expense 二级/人情 家人
+        "0rent": "finance_3", // expense 二级/住房 房租
+        "0clinic": "health_9", // expense 二级/医疗 门诊
+        "0hospitalized": "icon_112", // expense 二级/医疗 住院
+        "0subway": "icon_86", // expense 二级/交通 地铁
+        "0education": "教育", // expense 二级/学习 教育
+        "0giftmoney": "礼金", // expense 二级/人情 礼金
+        "0fix": "维修", // expense 二级/住房 维修
+        "0snack": "food_14", // expense 二级/餐饮 零食
+        "0fruit": "icon_26", // expense 二级/餐饮 水果
+        "0train": "icon_84", // expense 二级/交通 火车
+        "0vaccine": "icon_113", // expense 二级/医疗 疫苗
+        "0gift": "礼物", // expense 二级/人情 礼物
+        "0utilitybills": "daily_5", // expense 二级/住房 水电费
+        "0examination": "health_3", // expense 二级/医疗 体检
+        "0donate": "捐赠", // expense 二级/人情 捐赠
+        "0vegetable": "food_7", // expense 二级/餐饮 蔬菜
+        "0plane": "travel_4", // expense 二级/交通 飞机
+        "0insurance": "health_12", // expense 二级/医疗 保险
+        "0taxi": "icon_83", // expense 二级/交通 打车
+        "458E92A7-D9E4-4DCB-8DE1-AE4A05CD97ED": "icon_120", // expense 二级/休闲娱乐 彩票
+        "D4FDA984-A613-4EA5-9BE7-FE7780033DE5": "icon_59", // expense 二级/居家生活 水费
+        "4884D5ED-DBC3-4E99-8DA7-19FFC8CE57B4": "icon_83", // expense 二级/行车交通 打车
+        "2FDCFB9B-9A19-4967-BD9B-C89166D09964": "finance_9", // expense 二级/金融保险 税费
+        "F3A3FB8C-184E-4C5E-955F-B78410148BC2": "icon_82", // expense 二级/行车交通 飞机
+        "BF3FFD03-AD9C-4F27-96E6-BFA9521603FF": "icon_94", // expense 二级/出差旅游 景点
+        "6E412901-FE62-4619-8880-2237A2E91A74": "daily_13", // expense 二级/居家生活 电费
+        "BB7CA02E-99DB-47EC-B574-B88D445CD9D8": "food_72", // expense 二级/食品酒水 晚餐
+        "23671A43-5DBB-456C-B9C1-A89C453DDCD2": "game_2", // expense 二级/休闲娱乐 网游
+        "415C40B8-DF4B-434D-BCA2-36B0AE9FF574": "icon_84", // expense 二级/行车交通 火车
+        "A28CFFAC-32C5-40D2-84C0-DF68D71BDDA3": "food_52", // expense 二级/食品酒水 零食
+        "23ACFC24-8645-4696-B089-96EF90898EF9": "work_7", // expense 二级/交流通讯 网费
+        "9DB606CB-5E3D-4844-91F0-0B51638C72D0": "icon_10", // expense 二级/人情费用 红包
+        "6239A24D-07AF-437B-8012-2D9E732A6CDA": "game_16", // expense 二级/休闲娱乐 棋牌
+        "6C6A5FD8-9347-4F21-91C4-A8CB1218A810": "beauty_33", // expense 二级/休闲娱乐 按摩
+        "9D5A15A5-7A52-4805-99FE-8AB74CA8EB66": "icon_22", // expense 二级/人情费用 寿辰
+        "0FF3BD6B-015F-4187-9007-56A5638C7536": "icon_151", // expense 二级/行车交通 公交
+        "DF8368C8-2A95-479A-A60B-83E34CCECD55": "game_6", // expense 二级/其他 积分
+        "D22F3262-AD7B-4A97-99CB-5744A6D495E7": "food_5", // expense 二级/食品酒水 早餐
+        "8478AA23-AD02-4FAE-812D-3EC0E3E66C7E": "beauty_32", // expense 二级/休闲娱乐 理发
+        "BB6484D2-743D-40A5-8668-C8A3F8D5DD09": "icon_129", // expense 二级/人情费用 婚嫁
+        "065BA4BB-2BBA-423C-9156-BA76F815E104": "icon_86", // expense 二级/行车交通 地铁
+        "90A9D141-0305-4BEA-A5D0-2217F3CD17B5": "icon_99", // expense 二级/休闲娱乐 运动
+        "6AA39EAA-0241-4499-88ED-F206D827E2E9": "food_30", // expense 二级/食品酒水 午餐
+        "9DAA0CD9-A896-4523-AF54-623A2B03273F": "car_1", // expense 二级/行车交通 租车
+        "BAABEB9D-D748-4570-B69F-71BFAA90C0BA": "icon_155", // expense 二级/行车交通 单车
+        "182A3192-3074-4E4B-A353-5B8386EBF2D8": "food_46", // expense 二级/食品酒水 买菜
+        "408CB714-FB5F-4005-A266-B70D58D74843": "daily_19", // expense 二级/居家生活 房租
+        "9872A8B9-F6EB-47A4-9D0B-0465ED8202EA": "food_41", // expense 二级/食品酒水 水果
+        "13D4991F-861C-4DE6-BAF6-8526CF55295A": "game_5", // expense 二级/休闲娱乐 电影
+        "95275649-BF7D-4CAF-99BE-A07D9AF40A11": "icon_36", // expense 二级/人情费用 请客
+        "60B456C3-76D1-4385-975D-209C4149BF03": "icon_85", // expense 二级/出差旅游 交通费
+        "5C5E93FD-26B3-4ECB-A2C9-526415817575": "icon_3", // expense 二级/其他 零花钱
+        "2B0172A0-364F-49B0-98D7-787AF1F136A8": "icon_84", // expense 二级/筹备婚礼 火车票
+        "BB77B9B2-FDA0-4F6F-8623-A43A5484D1C2": "health_15", // expense 二级/医疗教育 药品费
+        "5F33EE70-C1DF-4280-90C9-D64EC6F75EB2": "food_54", // expense 二级/出差旅游 餐饮费
+        "6F95326B-89C7-495D-9C8B-BE56F3F61430": "health_9", // expense 二级/医疗教育 治疗费
+        "FED304C7-CF26-4C46-AE8F-FC454E63A01A": "icon_131", // expense 二级/人情费用 伴手礼
+        "863F584A-3FDB-4F17-AA85-E88222059A3B": "daily_20", // expense 二级/居家生活 燃气费
+        "1D5C24B4-54D6-45E1-9E1C-3C09DAFF14CC": "icon_95", // expense 二级/出差旅游 住宿费
+        "BF4CC6CE-1F5D-4772-865A-6B90746DABA0": "daily_14", // expense 二级/居家生活 快递费
+        "67B5675B-50AE-4BCA-843D-B1963EFE6309": "food_23", // expense 二级/食品酒水 伙食费
+        "9A18B55B-16CF-4047-8137-CD9FDC9B241F": "icon_72", // expense 二级/筹备婚礼 婚纱照
+        "46A9B0B4-414A-4593-AD88-AF41E55018B1": "icon_55", // expense 二级/筹备婚礼 婚鞋佩饰
+        "C6FB4BAD-5279-4DD2-B5BE-E5EEC47CE1E4": "food_66", // expense 二级/购物消费 厨房用品
+        "5531F15B-6B54-4331-9BE0-9188FD656AD7": "icon_64", // expense 二级/购物消费 家具家电
+        "E9C97567-2CAF-4450-BACF-DCA3144D5A70": "daily_79", // expense 二级/购物消费 家居饰品
+        "91BAC80D-6D71-4379-97F6-8E1587A3D640": "health_12", // expense 二级/金融保险 人身保险
+        "88293DAC-2230-4CEB-BA2F-1B429176E8E6": "icon_130", // expense 二级/筹备婚礼 四大金刚
+        "19BFC9F7-E3F1-418B-9AC3-369B30E8993A": "finance_2", // expense 二级/金融保险 银行手续
+        "F48C22FE-0B38-46D6-9B1A-457E13C78499": "finance_7", // expense 二级/金融保险 投资亏损
+        "0044F1F8-5716-4C25-AA77-D36B65E1EA5E": "finance_13", // expense 二级/金融保险 赔偿罚款
+        "8E8DA5A6-CFE7-4632-A315-C1E77926C50E": "game_8", // expense 二级/购物消费 会员充值
+        "49DE99A7-063C-4A73-8783-77D9C83B2D58": "beauty_2", // expense 二级/购物消费 美发美甲
+        "D708E3F2-5763-41D3-AAA1-DE7EAFDBA554": "beauty_17", // expense 二级/购物消费 美妆护肤
+        "81B179CA-71E7-4037-9B14-12AD2C7BBDD7": "food_11", // expense 二级/食品酒水 外出美食
+        "10DBF994-D4C5-44A1-A497-43A1CC7944AE": "daily_35", // expense 二级/购物消费 日常用品
+        "5769E51F-5109-46B7-947A-369DAEC4DFD1": "travel_2", // expense 二级/出差旅游 出行用品
+        "300BFDEF-8A17-4DD1-8F4B-C16FCF9B84AF": "icon_54", // expense 二级/筹备婚礼 西服婚纱
+        "6999E211-7165-43FD-B6F2-13E9446EEFCB": "icon_146", // expense 二级/购物消费 衣裤鞋帽
+        "D2D8B5A0-C351-4AC7-8B0E-5828DB29EBE2": "shop_3", // expense 二级/购物消费 超市购物
+        "141E97A8-BF50-413B-B027-18ACA71CA848": "icon_40", // expense 二级/购物消费 珠宝首饰
+        "9D2657E7-C247-4E1D-973C-5B64C0997C6F": "finance_7", // expense 二级/其他杂项 烂账损失
+        "BB0AEBBE-493F-453E-8731-A7567232E857": "icon_95", // expense 二级/筹备婚礼 入住酒店
+        "2CE8E954-41BC-4C8F-A090-F803A3333A5E": "food_20", // expense 二级/食品酒水 柴米油盐
+        "503A5ADC-CE14-4F16-9F07-ABC3190D49A9": "icon_76", // expense 二级/购物消费 书报杂志
+        "2995393E-1A53-45B0-A985-BE65E6FC4427": "icon_115", // expense 二级/休闲娱乐 其他娱乐
+        "B642942B-0F10-447A-B275-66145FB755D2": "icon_2", // expense 二级/其他杂项 其他支出
+        "4689A9BB-EF1D-46EF-B845-56746F015632": "daily_32", // expense 二级/购物消费 清洁用品
+        "5A9F9FF1-5AEB-40DE-BAA4-942151762E4C": "daily_23", // expense 二级/购物消费 洗护用品
+        "06F1D902-52B2-46E8-A4A5-4A166E1B566A": "finance_3", // expense 二级/金融保险 房屋首付
+        "32D5DB46-FBC3-4A33-967C-420475A08F3E": "icon_41", // expense 二级/筹备婚礼 婚戒五金
+        "52B74B2A-FF3E-4564-AAE3-48A35CA9C547": "food_15", // expense 二级/食品酒水 甜品饮水
+        "7BF7A911-484A-4017-A0F2-D26BA42FB1D2": "icon_154", // expense 二级/购物消费 运动器械
+        "5B5E7749-887C-4792-9391-41AEE2352FD9": "icon_126", // expense 二级/人情费用 孝敬长辈
+        "71A3669F-926D-487E-A70F-8850549FD690": "icon_91", // expense 二级/交流通讯 手机话费
+        "03F11803-83D5-4A96-AE68-0EB51C9741B8": "icon_134", // expense 二级/筹备婚礼 婚礼物料
+        "8B9742AB-8FB2-4723-A223-F89004A629C2": "work_15", // expense 二级/购物消费 办公用品
+        "BF455F62-194D-428E-91A7-A2EB649F2489": "digital_6", // expense 二级/购物消费 电子数码
+        "1salary": "工资", // income 一级 工资
+        "1bonus": "奖金", // income 一级 奖金
+        "1workovertime": "digital_12", // income 一级 加班
+        "1welfare": "福利", // income 一级 福利
+        "1providentund": "finance_3", // income 一级 公积金
+        "1redenvelope": "红包", // income 一级 红包
+        "1parttime": "兼职", // income 一级 兼职
+        "1sideline": "work_12", // income 一级 副业
+        "1refund": "退款", // income 一级 退税
+        "1invest": "投资", // income 一级 投资
+        "1unexpectedincome": "icon_12", // income 一级 意外收入
+        "1other": "icon_2", // income 一级 其他
+        "974AB52B-E7C3-473B-BE05-DCDD41711F19": "food_89", // income 一级 食品酒水
+        "7BE4987D-9481-4E0B-8785-5DFBA20139AE": "icon_131", // income 一级 人情收礼
+        "5DD8F6EC-630E-4906-89AC-0E6A6039C0BD": "icon_130", // income 一级 人情费用
+        "094F98E3-CBE7-47E0-A568-E95E5E8D66C9": "icon_78", // income 一级 职业收入
+        "8FFA4D53-0F4B-4FB9-B198-D600803DA58E": "icon_19", // income 一级 筹备婚礼
+        "081F6D5E-94CC-4247-ADEC-8665B8FAF404": "icon_121", // income 一级 购物消费
+        "46387F12-C556-4F8A-8F10-99C6C54CB0C2": "travel_2", // income 一级 出差旅游
+        "63DE9869-F0C7-4446-90F9-ACCCDFB28EB3": "icon_80", // income 一级 行车交通
+        "7BE48EE5-98E1-4C4F-B426-C8423F11B7B9": "icon_115", // income 一级 休闲娱乐
+        "5AB2461B-23F0-4530-90A6-D441258393B8": "health_1", // income 一级 医疗教育
+        "04C1FCF0-0C02-4C93-B96A-FA3AD624DDC6": "icon_97", // income 一级 居家生活
+        "8B0260A9-BF88-4BD2-86D1-3B44008C10BC": "icon_6", // income 一级 其他收入
+        "B208F9E0-0B98-434E-8E53-F323CB727592": "icon_2", // income 一级 其他杂项
+        "64E81F24-7F77-4ABA-BA7D-3E3F4274ECFE": "icon_2", // income 一级 初始化
+        "ACC3E953-8A75-40FF-BE20-D7936ADD97E1": "icon_82", // income 二级/行车交通 飞机
+        "6AE839B4-001B-425D-9B1C-53452D77DDA7": "icon_94", // income 二级/出差旅游 景点
+        "2F7D0435-D577-4FFB-BC99-B25A142271EA": "food_72", // income 二级/食品酒水 晚餐
+        "8649EF32-382A-48BC-AC59-59E89D1783AA": "finance_10", // income 二级/其他收入 冲账
+        "F1FB3980-1FF0-4CFA-9518-31A9450E7B98": "icon_84", // income 二级/行车交通 火车
+        "9BAB5AE8-E7D9-4ACF-A3F2-0E2D3B9B58C0": "icon_10", // income 二级/人情费用 红包
+        "4DA64DD1-3BBF-4A06-8E57-10CD6AFB2A3C": "beauty_33", // income 二级/休闲娱乐 按摩
+        "FEE63AA4-BACA-4D63-8707-AE4C799E4847": "icon_151", // income 二级/行车交通 公交
+        "65538C3D-CE2E-44DC-8214-D7FB2A995D15": "game_6", // income 二级/其他 积分
+        "301EC0AC-7ECC-48D7-A680-39AA63584D95": "beauty_32", // income 二级/休闲娱乐 理发
+        "EA48DB04-F582-4F98-A21E-DBD70C6FE890": "icon_99", // income 二级/休闲娱乐 运动
+        "1D71A06B-0EC4-4748-AB13-D644B4AFC3A3": "icon_155", // income 二级/行车交通 单车
+        "8D785063-65B0-4D60-81D6-1635EC2BC832": "food_46", // income 二级/食品酒水 买菜
+        "4902C89E-44C1-49EF-954C-993D31538E3F": "daily_19", // income 二级/居家生活 房租
+        "2BE33F58-0504-462A-AFCB-C293ADEB23D9": "game_5", // income 二级/休闲娱乐 电影
+        "0F86F008-47CE-4623-ACFD-AAF54F600578": "icon_85", // income 二级/出差旅游 交通费
+        "62430F2A-2869-4DF2-9958-2F864128170B": "icon_84", // income 二级/筹备婚礼 火车票
+        "9832B1AD-EE38-45C0-A746-EF8C6C439F4F": "health_15", // income 二级/医疗教育 药品费
+        "5BE5EDE6-E1A2-4D16-B259-B6D8BA449C9F": "icon_131", // income 二级/人情费用 伴手礼
+        "DF7387C4-9B17-479B-AEE7-A8CD8EE56836": "icon_95", // income 二级/出差旅游 住宿费
+        "99BCE4E7-8C01-453D-9AF7-727D503C5FA5": "daily_14", // income 二级/居家生活 快递费
+        "63799C93-0AC6-4697-B049-3BB1EE65E4E0": "food_23", // income 二级/食品酒水 伙食费
+        "A61F9409-10BB-4B9C-BC2F-182BA509714F": "icon_72", // income 二级/筹备婚礼 婚纱照
+        "6D5757F5-0922-4BE3-A214-A3D7ADDF3560": "food_66", // income 二级/购物消费 厨房用品
+        "18092D24-02CF-43D3-B937-50C5FE1321C3": "icon_64", // income 二级/购物消费 家具家电
+        "290EAE98-0A3D-459B-A015-A14323CDDDE9": "finance_19", // income 二级/其他收入 闲置回收
+        "A9698E38-C3F8-4CEA-AEC8-27F328B203A1": "beauty_2", // income 二级/购物消费 美发美甲
+        "5F402C8F-EF98-4278-BFCC-805538D2BDB2": "finance_16", // income 二级/其他收入 保险理赔
+        "74F847EC-A122-47C9-B24D-A28484207B65": "beauty_17", // income 二级/购物消费 美妆护肤
+        "41BF0462-5332-482F-88B3-3FE96AFE2507": "icon_138", // income 二级/人情收礼 节日红包
+        "8035E844-3509-47A0-B445-AEC58475D12B": "icon_7", // income 二级/其他收入 中奖收入
+        "375ED018-A605-4106-A99B-B764A99E6F19": "food_11", // income 二级/食品酒水 外出美食
+        "D1A26936-1327-475D-BE0C-1E5718E1AF59": "daily_35", // income 二级/购物消费 日常用品
+        "16950767-B60D-46B6-BD8C-DAA5288586A3": "finance_12", // income 二级/职业收入 利息收入
+        "3BAE8FB3-3714-45E1-B6CC-E155AC528767": "icon_54", // income 二级/筹备婚礼 西服婚纱
+        "64699BE0-A568-4485-9DE6-186111866363": "icon_146", // income 二级/购物消费 衣裤鞋帽
+        "F78D4458-EFE3-4CFF-96CE-483E61988DE7": "icon_5", // income 二级/其他收入 意外来钱
+        "E2D1FAE7-A111-489C-AAA6-FDEC35FC802C": "shop_3", // income 二级/购物消费 超市购物
+        "11194C60-49C3-406C-9AAF-B8B8CE49EAFF": "icon_14", // income 二级/职业收入 工资收入
+        "CA689BFF-8562-4522-8192-D265ABCE17B4": "icon_95", // income 二级/筹备婚礼 入住酒店
+        "5407B1E6-9BE1-4872-BBEF-88304C79DD9A": "daily_19", // income 二级/其他收入 租房补贴
+        "AE108606-B770-43E1-B878-AC1BD8BD5958": "icon_2", // income 二级/其他杂项 其他支出
+        "12FAA847-980C-4E2D-8B26-7EACFD62F0FF": "icon_18", // income 二级/人情收礼 婚嫁收礼
+        "0152D46C-B880-464E-BBDE-BE5E6B8130A0": "shop_2", // income 二级/其他收入 经营所得
+        "C6CD7102-BBA9-4E55-86C1-1D6D579524BE": "finance_2", // income 二级/其他收入 A钱
+        "91FBDDDF-67F9-4EAA-A0DF-43493DAD6135": "food_15", // income 二级/食品酒水 甜品饮水
+        "3C5E60D3-BBCD-4018-8ACE-465287D451D2": "icon_126", // income 二级/人情费用 孝敬长辈
+        "FA9BDCDD-064D-4600-BCEA-CD25082B66EB": "icon_134", // income 二级/筹备婚礼 婚礼物料
+        "80B83919-5D3D-4716-9589-BE36DF96C67B": "finance_1", // income 二级/职业收入 理财收入
+        "DAE0C9B2-E9B7-4A9E-95F9-77974C8485C3": "digital_6", // income 二级/购物消费 电子数码
+        "EE7EF1FA-FE79-4817-B15F-7DAEB1353CC0": "icon_78", // income 二级/职业收入 兼职收入
+        "4ECD0B76-8F88-477A-A994-6D90521CC437": "icon_13", // income 二级/职业收入 奖金收入
+    ]
+
+    private static let nameAssetNames: [String: String] = [
+        "A钱": "finance_2",
+        "三餐": "food_17",
+        "中奖收入": "icon_7",
+        "书报杂志": "icon_76",
+        "书籍": "书籍",
+        "买菜": "food_46",
+        "交流通讯": "icon_91",
+        "交通": "icon_83",
+        "交通费": "icon_85",
+        "人情": "icon_127",
+        "人情收礼": "icon_131",
+        "人情费用": "icon_130",
+        "人身保险": "health_12",
+        "休闲娱乐": "icon_115",
+        "伙食费": "food_23",
+        "会员充值": "game_8",
+        "伴手礼": "icon_131",
+        "住宿费": "icon_95",
+        "住房": "住房",
+        "住院": "icon_112",
+        "体检": "health_3",
+        "保险": "health_12",
+        "保险理赔": "finance_16",
+        "入住酒店": "icon_95",
+        "公交": "icon_151",
+        "公积金": "finance_3",
+        "其他": "icon_2",
+        "其他娱乐": "icon_115",
+        "其他支出": "icon_2",
+        "其他收入": "icon_6",
+        "其他杂项": "icon_2",
+        "兼职": "兼职",
+        "兼职收入": "icon_78",
+        "冲账": "finance_10",
+        "出差旅游": "travel_2",
+        "出行用品": "travel_2",
+        "初始化": "icon_2",
+        "利息收入": "finance_12",
+        "副业": "work_12",
+        "办公": "icon_71",
+        "办公用品": "work_15",
+        "加班": "digital_12",
+        "医疗": "health_7",
+        "医疗教育": "health_1",
+        "午餐": "food_30",
+        "单车": "icon_155",
+        "厨房用品": "food_66",
+        "四大金刚": "icon_130",
+        "地铁": "icon_86",
+        "外出美食": "food_11",
+        "奖金": "奖金",
+        "奖金收入": "icon_13",
+        "娱乐": "icon_115",
+        "婚嫁": "icon_129",
+        "婚嫁收礼": "icon_18",
+        "婚戒五金": "icon_41",
+        "婚礼物料": "icon_134",
+        "婚纱照": "icon_72",
+        "婚鞋佩饰": "icon_55",
+        "孝敬长辈": "icon_126",
+        "学习": "icon_76",
+        "宠物": "icon_144",
+        "家人": "家人",
+        "家具家电": "icon_64",
+        "家居饰品": "daily_79",
+        "寿辰": "icon_22",
+        "居家生活": "icon_97",
+        "工资": "工资",
+        "工资收入": "icon_14",
+        "应用软件": "digital_1",
+        "度假": "度假",
+        "彩票": "彩票",
+        "快递费": "daily_14",
+        "意外收入": "icon_12",
+        "意外来钱": "icon_5",
+        "房屋首付": "finance_3",
+        "房租": "finance_3",
+        "手机话费": "icon_91",
+        "打车": "icon_83",
+        "投资": "投资",
+        "投资亏损": "finance_7",
+        "护肤": "护肤",
+        "按摩": "beauty_33",
+        "捐赠": "捐赠",
+        "教育": "教育",
+        "数码": "digital_6",
+        "旅行": "icon_96",
+        "日常用品": "daily_35",
+        "日用": "icon_45",
+        "早餐": "food_5",
+        "晚餐": "food_72",
+        "景点": "icon_94",
+        "服饰": "icon_146",
+        "柴米油盐": "food_20",
+        "棋牌": "game_16",
+        "水果": "icon_26",
+        "水电费": "daily_5",
+        "水费": "icon_59",
+        "汽车": "icon_80",
+        "治疗费": "health_9",
+        "洗护用品": "daily_23",
+        "清洁用品": "daily_32",
+        "火车": "icon_84",
+        "火车票": "icon_84",
+        "烂账损失": "finance_7",
+        "烟酒": "icon_35",
+        "燃气费": "daily_20",
+        "珠宝首饰": "icon_40",
+        "理发": "beauty_32",
+        "理财收入": "finance_1",
+        "甜品饮水": "food_15",
+        "电子数码": "digital_6",
+        "电影": "game_5",
+        "电费": "daily_13",
+        "疫苗": "icon_113",
+        "礼物": "礼物",
+        "礼金": "礼金",
+        "社交": "社交",
+        "福利": "福利",
+        "租房补贴": "daily_19",
+        "租车": "car_1",
+        "积分": "game_6",
+        "税费": "finance_9",
+        "筹备婚礼": "icon_19",
+        "红包": "红包",
+        "经营所得": "shop_2",
+        "维修": "维修",
+        "网游": "game_2",
+        "网费": "work_7",
+        "美发美甲": "beauty_2",
+        "美妆": "icon_46",
+        "美妆护肤": "beauty_17",
+        "职业收入": "icon_78",
+        "育儿": "icon_124",
+        "节日红包": "icon_138",
+        "药品费": "health_15",
+        "蔬菜": "food_7",
+        "行车交通": "icon_80",
+        "衣裤鞋帽": "icon_146",
+        "西服婚纱": "icon_54",
+        "请客": "icon_36",
+        "购物": "shop_3",
+        "购物消费": "icon_121",
+        "赔偿罚款": "finance_13",
+        "超市购物": "shop_3",
+        "运动": "icon_98",
+        "运动器械": "icon_154",
+        "退税": "退款",
+        "通讯": "通讯",
+        "金融保险": "health_12",
+        "银行手续": "finance_2",
+        "门诊": "health_9",
+        "闲置回收": "finance_19",
+        "零花钱": "icon_3",
+        "零食": "food_14",
+        "飞机": "travel_4",
+        "食品酒水": "food_89",
+        "餐饮": "餐饮",
+        "餐饮费": "food_54",
+    ]
+
+    static func icon(for name: String, parentName: String?, sourceIdentifier: String?, storedSymbol: String, kind: EntryKind) -> CategoryIcon {
+        let cleanName = clean(name)
+        _ = parentName
+        let assetName = sourceIdentifier.flatMap { sourceAssetNames[$0] }
+            ?? nameAssetNames[cleanName]
+        if let assetName { return CategoryIcon(assetName: assetName, systemSymbol: fallbackSymbol(for: cleanName, storedSymbol: storedSymbol, kind: kind)) }
+        return CategoryIcon(assetName: nil, systemSymbol: fallbackSymbol(for: cleanName, storedSymbol: storedSymbol, kind: kind))
+    }
+
+    static func symbol(for name: String, storedSymbol: String, kind: EntryKind) -> String {
+        fallbackSymbol(for: clean(name), storedSymbol: storedSymbol, kind: kind)
+    }
+
+    private static func fallbackSymbol(for name: String, storedSymbol: String, kind: EntryKind) -> String {
+        let knownSymbols: [String: String] = [
+            "餐饮": "takeoutbag.and.cup.and.straw", "购物": "cart", "服饰": "tshirt",
+            "日用": "basket", "数码": "iphone", "美妆": "comb",
+            "护肤": "water.waves", "应用软件": "app.badge", "住房": "house",
+            "交通": "car", "汽车": "car.side", "娱乐": "gamecontroller", "医疗": "cross.case",
+            "通讯": "phone", "学习": "books.vertical", "办公": "printer",
+            "运动": "figure.run", "社交": "person.2", "人情": "person.2.fill",
+            "育儿": "figure.and.child.holdinghands", "宠物": "pawprint", "旅行": "suitcase.rolling",
+            "度假": "beach.umbrella", "烟酒": "wineglass", "彩票": "ticket",
+            "食品酒水": "fork.knife", "视频酒水": "fork.knife", "人情费用": "person.2.fill", "金融保险": "shield.lefthalf.filled",
+            "行车交通": "car.side", "休闲娱乐": "gamecontroller", "购物消费": "cart",
+            "居家生活": "house", "医疗教育": "cross.case", "交流通讯": "phone",
+            "出差旅游": "airplane", "筹备婚礼": "heart.fill", "其他杂项": "ellipsis.circle",
+            "其他": "ellipsis.circle", "工资": "banknote", "奖金": "gift", "加班": "clock.badge.checkmark",
+            "福利": "giftcard", "公积金": "house.and.flag", "红包": "envelope.fill",
+            "兼职": "briefcase", "副业": "laptopcomputer", "退税": "arrow.uturn.backward.circle",
+            "投资": "chart.line.uptrend.xyaxis", "意外收入": "sparkles", "其他收入": "plus.circle",
+            "职业收入": "briefcase.fill", "人情收礼": "gift.fill"
+        ]
+        if let mapped = knownSymbols[name], !mapped.isEmpty { return mapped }
+        if !storedSymbol.isEmpty { return storedSymbol }
+        return kind == .income ? "arrow.down.circle" : "receipt"
+    }
+
+    private static func clean(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+@Observable
+@MainActor
+final class TransactionCatalog {
+    private(set) var ledgers: [TransactionLedgerSnapshot] = []
+    private(set) var accounts: [TransactionAccountSnapshot] = []
+    private(set) var isReady = false
+
+    private var rootCategories: [String: [TransactionCategorySnapshot]] = [:]
+    private var childCategories: [String: [TransactionCategorySnapshot]] = [:]
+    private var displaySymbols: [String] = []
+
+    func refresh(from context: ModelContext) {
+        let ledgerModels = (try? context.fetch(FetchDescriptor<Ledger>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
+        let accountModels = (try? context.fetch(FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
+        let categoryModels = (try? context.fetch(FetchDescriptor<LedgerCategory>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
+
+        ledgers = ledgerModels.map { TransactionLedgerSnapshot(id: $0.id, name: $0.name) }
+        accounts = accountModels.map { account in
+            TransactionAccountSnapshot(
+                id: account.id,
+                name: account.name,
+                typeName: account.typeName,
+                systemSymbol: account.systemSymbol,
+                colorHex: account.colorHex,
+                currencyCode: account.currencyCode,
+                balanceMinor: account.currentBalanceMinor ?? account.openingBalanceMinor,
+                isArchived: account.isArchived,
+                isSelectable: account.isSelectable,
+                ledgerID: account.ledger?.id
+            )
+        }
+
+        let snapshots = categoryModels.map { category in
+            let parentName = categoryModels.first(where: { $0.sourceIdentifier == category.parentSourceIdentifier })?.name
+            let icon = CategorySymbolResolver.icon(
+                for: category.name,
+                parentName: parentName,
+                sourceIdentifier: category.sourceIdentifier,
+                storedSymbol: category.systemSymbol,
+                kind: category.kind
+            )
+            return TransactionCategorySnapshot(
+                id: category.id,
+                sourceIdentifier: category.sourceIdentifier,
+                parentSourceIdentifier: category.parentSourceIdentifier,
+                sourceLevel: category.sourceLevel,
+                name: category.name,
+                kind: category.kind,
+                displayAssetName: icon.assetName,
+                displaySymbol: icon.systemSymbol,
+                sortOrder: category.sortOrder,
+                isArchived: category.isArchived,
+                ledgerID: category.ledger?.id
+            )
+        }
+        rebuildIndexes(from: snapshots)
+        displaySymbols = Array(Set(snapshots.map(\.displaySymbol)))
+        isReady = true
+    }
+
+    func prewarmSymbols() {
+        let symbols = displaySymbols
+        Task { @MainActor in
+            for symbol in symbols {
+                _ = UIImage(systemName: symbol)
+                await Task.yield()
+            }
+        }
+    }
+
+    func selectableAccounts(including ids: [UUID?]) -> [TransactionAccountSnapshot] {
+        let retained = Set(ids.compactMap { $0 })
+        return accounts.filter { account in
+            (!account.isArchived && account.isSelectable) || retained.contains(account.id)
+        }
+    }
+
+    func roots(kind: EntryKind, ledgerID: UUID?) -> [TransactionCategorySnapshot] {
+        if let ledgerID, let exact = rootCategories[rootKey(kind: kind, ledgerID: ledgerID)], !exact.isEmpty {
+            return exact
+        }
+        return rootCategories[rootKey(kind: kind, ledgerID: nil)] ?? []
+    }
+
+    func children(of category: TransactionCategorySnapshot) -> [TransactionCategorySnapshot] {
+        guard let sourceIdentifier = category.sourceIdentifier else { return [] }
+        return childCategories[sourceIdentifier] ?? []
+    }
+
+    func matchingCategory(kind: EntryKind, ledgerID: UUID?, sourceIdentifier: String?, name: String) -> TransactionCategorySnapshot? {
+        let roots = roots(kind: kind, ledgerID: ledgerID)
+        let children = roots.flatMap(children(of:))
+        let pool = roots + children
+        if let sourceIdentifier {
+            return pool.first(where: { $0.sourceIdentifier == sourceIdentifier })
+        }
+        return pool.first(where: { $0.name == name })
+    }
+
+    private func rebuildIndexes(from snapshots: [TransactionCategorySnapshot]) {
+        var roots: [String: [TransactionCategorySnapshot]] = [:]
+        var children: [String: [TransactionCategorySnapshot]] = [:]
+        let visible = snapshots.filter { !$0.isArchived }
+
+        for kind in [EntryKind.expense, .income] {
+            let matching = visible.filter { $0.kind == kind }
+            roots[rootKey(kind: kind, ledgerID: nil)] = rootCategories(in: matching)
+            for ledgerID in Set(matching.compactMap(\.ledgerID)) {
+                roots[rootKey(kind: kind, ledgerID: ledgerID)] = rootCategories(
+                    in: matching.filter { $0.ledgerID == ledgerID }
+                )
+            }
+        }
+
+        for category in visible {
+            guard let parent = category.parentSourceIdentifier else { continue }
+            children[parent, default: []].append(category)
+        }
+        for key in children.keys {
+            children[key]?.sort { $0.sortOrder < $1.sortOrder }
+        }
+
+        rootCategories = roots
+        childCategories = children
+    }
+
+    private func rootCategories(in matching: [TransactionCategorySnapshot]) -> [TransactionCategorySnapshot] {
+        let identifiers = Set(matching.compactMap(\.sourceIdentifier))
+        let roots = matching.filter { category in
+            category.parentSourceIdentifier == nil
+                || !identifiers.contains(category.parentSourceIdentifier ?? "")
+        }
+        return (roots.isEmpty ? matching : roots).sorted { $0.sortOrder < $1.sortOrder }
+    }
+
+    private func rootKey(kind: EntryKind, ledgerID: UUID?) -> String {
+        "\(kind.rawValue)|\(ledgerID?.uuidString ?? "*")"
+    }
+}
+
+@Observable
+@MainActor
+final class TransactionComposer {
+    var isPresented = false
+    var preferredAccountID: UUID?
+
+    func presentNew(accountID: UUID? = nil) {
+        preferredAccountID = accountID
+        withAnimation(Self.presentationAnimation) {
+            isPresented = true
+        }
+    }
+
+    func close() {
+        withAnimation(Self.presentationAnimation) {
+            isPresented = false
+        }
+    }
+
+    static let presentationAnimation = Animation.interactiveSpring(response: 0.32, dampingFraction: 0.92)
+}
+
+struct TransactionComposerHost: View {
+    @Environment(TransactionComposer.self) private var composer
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Color.black
+                    .opacity(composer.isPresented ? 0.18 : 0)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+
+                if composer.isPresented {
+                    TransactionEditorView(
+                        preferredAccountID: composer.preferredAccountID,
+                        onDismiss: { composer.close() }
+                    )
+                    .transition(.move(edge: .bottom))
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(composer.isPresented)
+    }
+}

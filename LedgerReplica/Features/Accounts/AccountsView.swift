@@ -1,0 +1,989 @@
+import SwiftData
+import SwiftUI
+
+struct AccountsView: View {
+    @Environment(RowSwipeController.self) private var swipeController
+    @Query(
+        filter: #Predicate<Account> { account in !account.isArchived },
+        sort: \Account.sortOrder
+    ) private var accounts: [Account]
+    @State private var collapsedGroups: Set<AccountGroup> = []
+    @State private var path: [UUID] = []
+    @State private var groupOrder: [AccountGroup] = AccountGroupOrder.load()
+    @State private var showSortView = false
+    let onAdd: () -> Void
+    let onNavigationDepthChanged: (Bool) -> Void
+
+    init(onAdd: @escaping () -> Void, onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in }) {
+        self.onAdd = onAdd
+        self.onNavigationDepthChanged = onNavigationDepthChanged
+    }
+
+    var body: some View {
+        let includedBalances = accounts
+            .filter(\.includesInNetWorth)
+            .map { $0.currentBalanceMinor ?? $0.openingBalanceMinor }
+        let totalAssetsMinor = includedBalances.filter { $0 > 0 }.reduce(0, +)
+        let totalLiabilitiesMinor = -includedBalances.filter { $0 < 0 }.reduce(0, +)
+        let totalMinor = totalAssetsMinor - totalLiabilitiesMinor
+
+        NavigationStack(path: $path) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Button(action: onAdd) { Image(systemName: "plus") }
+                            .accessibilityLabel("添加账户")
+                            .accessibilityIdentifier("添加账户")
+                        Spacer()
+                        Button(action: { showSortView = true }) { Image(systemName: "ellipsis.circle.fill") }
+                            .accessibilityLabel("更多选项")
+                    }
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(AppTheme.blue)
+
+                    HStack {
+                        Text("资产")
+                            .font(.system(size: 28, weight: .bold))
+                        Spacer()
+                        NavigationLink {
+                            SettingsView()
+                                .onAppear { swipeController.closeAll() }
+                        } label: {
+                            Image(systemName: "person.circle")
+                                .font(.system(size: 32))
+                        }
+                    }
+
+                    SummaryCard(
+                        title: "净资产",
+                        value: MoneyValue.formatted(totalMinor),
+                        firstFooter: "总资产 \(MoneyValue.formatted(totalAssetsMinor))",
+                        secondFooter: "总负债 \(MoneyValue.formatted(totalLiabilitiesMinor))",
+                        tint: AppTheme.blue
+                    )
+
+                    HStack(spacing: 12) {
+                        BorrowCard(title: "总借入", symbol: "arrow.down", tint: AppTheme.expense)
+                        BorrowCard(title: "总借出", symbol: "arrow.up", tint: AppTheme.income)
+                    }
+
+                    if accounts.isEmpty {
+                        Text("暂无数据")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Color(hex: "D5D5D7"))
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 58)
+                    } else {
+                        LazyVStack(spacing: 20) {
+                            ForEach(groupOrder) { group in
+                                let groupAccounts = accounts.filter { $0.group == group }
+                                if !groupAccounts.isEmpty {
+                                    AccountGroupSection(
+                                        group: group,
+                                        accounts: groupAccounts,
+                                        isCollapsed: collapsedGroups.contains(group),
+                                        onToggle: {
+                                            withAnimation(.easeInOut(duration: 0.18)) {
+                                                if collapsedGroups.contains(group) {
+                                                    collapsedGroups.remove(group)
+                                                } else {
+                                                    collapsedGroups.insert(group)
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 110)
+            }
+            .background(AppTheme.canvas)
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: UUID.self) { accountID in
+                if let account = accounts.first(where: { $0.id == accountID }) {
+                    AccountDetailView(account: account)
+                        .onAppear { swipeController.closeAll() }
+                } else {
+                    ContentUnavailableView("账户不存在", systemImage: "wallet.pass")
+                }
+            }
+            .onChange(of: path) { _, newPath in
+                onNavigationDepthChanged(!newPath.isEmpty)
+            }
+            .task {
+                // Scene restoration can relaunch directly into a pushed
+                // destination; onChange never fires for the initial value.
+                onNavigationDepthChanged(!path.isEmpty)
+            }
+            .sheet(isPresented: $showSortView, onDismiss: {
+                groupOrder = AccountGroupOrder.load()
+            }) {
+                AccountSortView(accounts: accounts)
+            }
+        }
+    }
+}
+
+private struct AccountGroupSection: View {
+    let group: AccountGroup
+    let accounts: [Account]
+    let isCollapsed: Bool
+    let onToggle: () -> Void
+
+    private var totalMinor: Int64 {
+        accounts.reduce(0) { $0 + ($1.currentBalanceMinor ?? $1.openingBalanceMinor) }
+    }
+
+    private var displayedTotalMinor: Int64 {
+        group == .credit || group == .payable ? abs(totalMinor) : totalMinor
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button(action: onToggle) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(group.title)
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(.primary)
+                    Text("（\(accounts.count)）")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color(hex: "9A9B9E"))
+                    Spacer()
+                    Text("\(group.balancePrefix): \(MoneyValue.formatted(displayedTotalMinor))")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(hex: "A6A7A9"))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color(hex: "A6A7A9"))
+                        .rotationEffect(.degrees(isCollapsed ? -90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.tactile)
+
+            if !isCollapsed {
+                VStack(spacing: 0) {
+                    ForEach(Array(accounts.enumerated()), id: \.element.id) { index, account in
+                        NavigationLink(value: account.id) {
+                            HStack(spacing: 12) {
+                                LedgerAccountIconView(account: account, size: 40)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(account.name)
+                                            .font(.system(size: 16, weight: .semibold))
+                                        if !account.includesInNetWorth {
+                                            Text("不计入")
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(Color(hex: "A5A6A8"))
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 2)
+                                                .background(Color(hex: "F1F1F2"), in: RoundedRectangle(cornerRadius: 5))
+                                        }
+                                    }
+                                    Text(account.typeName)
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(Color(hex: "A1A2A5"))
+                                }
+                                Spacer(minLength: 8)
+                                Text(MoneyValue.formatted(account.currentBalanceMinor ?? account.openingBalanceMinor))
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundStyle(.primary)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 13)
+                            .contentShape(Rectangle())
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("account-row-\(account.name)")
+                        }
+                        .buttonStyle(.tactile)
+                        if index < accounts.count - 1 {
+                            Divider().padding(.leading, 68)
+                        }
+                    }
+                }
+                .background(.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+        }
+    }
+}
+
+private struct BorrowCard: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(tint, in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13)).foregroundStyle(.secondary)
+                Text("¥0.00").font(.system(size: 15, weight: .bold))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+private struct AccountDetailView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+    @State private var showsArchiveConfirmation = false
+    @State private var showsEditor = false
+    @State private var saveError: String?
+    @State private var postingLimit = 100
+    @State private var showsPostings = false
+    @Environment(TransactionComposer.self) private var composer
+    let account: Account
+    @State private var showsAIAssistant = false
+    @State private var aiSession: AIAssistantSession
+
+    init(account: Account) {
+        self.account = account
+        _aiSession = State(initialValue: AIAssistantSession(defaultAccountID: account.id))
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                accountCard
+
+                HStack(spacing: 7) {
+                    Image(systemName: "info.circle.fill")
+                    Text("关于金额调整")
+                    Spacer()
+                    Image(systemName: "xmark")
+                }
+                .font(.system(size: 13))
+                .foregroundStyle(Color(hex: "B0B1B3"))
+                .padding(.horizontal, 6)
+
+                if showsPostings {
+                    AccountPostingsSection(
+                        accountID: account.id,
+                        currentBalanceMinor: account.currentBalanceMinor ?? account.openingBalanceMinor,
+                        currencyCode: account.currencyCode,
+                        limit: postingLimit,
+                        onLoadMore: { postingLimit += 100 }
+                    )
+                } else {
+                    AccountPostingsPlaceholder()
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 28)
+        }
+        .background(AppTheme.canvas)
+        .task {
+            await Task.yield()
+            showsPostings = true
+        }
+        .navigationTitle("账户详情")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showsAIAssistant) {
+            AIAssistantView(session: aiSession, defaultAccountName: account.name)
+        }
+        .confirmationDialog("确定归档这个账户？", isPresented: $showsArchiveConfirmation, titleVisibility: .visible) {
+            Button("归档", role: .destructive, action: archiveAccount)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("历史流水会保留，记账时将不再显示此账户。")
+        }
+        .alert("归档失败", isPresented: Binding(
+            get: { saveError != nil },
+            set: { if !$0 { saveError = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(saveError ?? "")
+        }
+        .navigationDestination(isPresented: $showsEditor) {
+            AccountEditView(account: account)
+        }
+    }
+
+    private var accountCard: some View {
+        VStack(alignment: .leading, spacing: 17) {
+            HStack(spacing: 12) {
+                LedgerAccountIconView(account: account, size: 46)
+                Text(account.name).font(.system(size: 19, weight: .bold))
+                Spacer()
+                Menu {
+                    Button("修改") { showsEditor = true }
+                    Button("归档账户", role: .destructive) { showsArchiveConfirmation = true }
+                } label: {
+                    Text("更多")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Color(hex: "F0F1F1"), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("账户余额 (\(account.currencyCode))")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color(hex: "A1A2A5"))
+                HStack(alignment: .center, spacing: 8) {
+                    Text(MoneyValue.formatted(account.currentBalanceMinor ?? account.openingBalanceMinor, currencyCode: account.currencyCode))
+                        .font(.custom("DINAlternate-Bold", size: 32, relativeTo: .title))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                    Image(systemName: "pencil.line")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Color(hex: "B0B2B4"))
+                    Spacer(minLength: 4)
+                    HStack(spacing: 10) {
+                        BookkeepingActionButton { composer.presentNew(accountID: account.id) }
+                        BookkeepingActionButton(isAI: true) { showsAIAssistant = true }
+                    }
+                    .fixedSize()
+                }
+            }
+        }
+        .padding(18)
+        .background(.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private func archiveAccount() {
+        account.isArchived = true
+        account.updatedAt = .now
+        do {
+            try modelContext.save()
+            dismiss()
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+}
+
+private struct AccountEditView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+    let account: Account
+
+    @State private var name: String
+    @State private var note: String
+    @State private var group: AccountGroup
+    @State private var includesInNetWorth: Bool
+    @State private var isSelectable: Bool
+    @State private var saveError: String?
+
+    init(account: Account) {
+        self.account = account
+        _name = State(initialValue: account.name)
+        _note = State(initialValue: account.note)
+        _group = State(initialValue: account.group)
+        _includesInNetWorth = State(initialValue: account.includesInNetWorth)
+        _isSelectable = State(initialValue: account.isSelectable)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                NavigationLink {
+                    AccountGroupPickerView(selection: $group)
+                } label: {
+                    HStack(spacing: 13) {
+                        LedgerAccountIconView(account: account, size: 42)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(group.title).font(.system(size: 17, weight: .semibold))
+                            Text(account.typeName).font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                LabeledContent("账户名称") {
+                    TextField("账户名称", text: $name)
+                        .multilineTextAlignment(.trailing)
+                }
+                LabeledContent("账户备注") {
+                    TextField("点击填写备注（可不填）", text: $note)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+
+            Section {
+                LabeledContent("账户余额", value: MoneyValue.formatted(account.currentBalanceMinor ?? account.openingBalanceMinor))
+                LabeledContent("账户币种", value: account.currencyCode == "CNY" ? "人民币 (CNY)" : account.currencyCode)
+                Toggle("计入总资产", isOn: $includesInNetWorth)
+            }
+
+            Section {
+                Toggle("记账时可被选择", isOn: $isSelectable)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(AppTheme.canvas)
+        .navigationTitle("修改账户")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存", action: save).fontWeight(.semibold)
+            }
+        }
+        .alert("保存失败", isPresented: Binding(
+            get: { saveError != nil },
+            set: { if !$0 { saveError = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(saveError ?? "")
+        }
+    }
+
+    private func save() {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            saveError = "请输入账户名称"
+            return
+        }
+        account.name = trimmedName
+        account.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        account.group = group
+        account.includesInNetWorth = includesInNetWorth
+        account.isSelectable = isSelectable
+        account.updatedAt = .now
+        do {
+            try ChangeJournal.recordAccount(account, op: .upsert, in: modelContext)
+            try modelContext.save()
+            dismiss()
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+}
+
+private struct AccountGroupPickerView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var selection: AccountGroup
+
+    var body: some View {
+        List(AccountGroup.allCases) { group in
+            Button {
+                selection = group
+                dismiss()
+            } label: {
+                HStack {
+                    Text(group.title).foregroundStyle(.primary)
+                    Spacer()
+                    if selection == group {
+                        Image(systemName: "checkmark").foregroundStyle(AppTheme.blue)
+                    }
+                }
+            }
+        }
+        .navigationTitle("选择分类")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct AccountPostingsPlaceholder: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                RoundedRectangle(cornerRadius: 5).frame(width: 92, height: 20)
+                Spacer()
+                RoundedRectangle(cornerRadius: 5).frame(width: 74, height: 30)
+            }
+            Divider()
+            ForEach(0..<3, id: \.self) { _ in
+                HStack(spacing: 12) {
+                    Circle().frame(width: 38, height: 38)
+                    VStack(alignment: .leading, spacing: 7) {
+                        RoundedRectangle(cornerRadius: 4).frame(width: 84, height: 14)
+                        RoundedRectangle(cornerRadius: 4).frame(width: 112, height: 10)
+                    }
+                    Spacer()
+                    RoundedRectangle(cornerRadius: 4).frame(width: 72, height: 14)
+                }
+            }
+        }
+        .foregroundStyle(Color(hex: "ECEDEF"))
+        .padding(16)
+        .background(.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityHidden(true)
+    }
+}
+
+private struct AccountPostingItem: Identifiable {
+    let posting: Posting
+    let balanceMinor: Int64
+    var id: UUID { posting.id }
+}
+
+private struct AccountDaySection: Identifiable {
+    let date: Date
+    let outflowMinor: Int64
+    let items: [AccountPostingItem]
+    var id: Date { date }
+}
+
+private struct AccountMonthSection: Identifiable {
+    let monthStart: Date
+    let interval: DateInterval
+    let outflowMinor: Int64
+    let inflowMinor: Int64
+    let daySections: [AccountDaySection]
+    var id: Date { monthStart }
+}
+
+private struct AccountPostingsSection: View {
+    @Environment(RowSwipeController.self) private var swipeController
+    @Query private var postings: [Posting]
+    @State private var selectedPosting: Posting?
+    @State private var userToggledMonths: [Date: Bool] = [:]
+    @State private var isPrefetching = false
+    let currentBalanceMinor: Int64
+    let currencyCode: String
+    let limit: Int
+    let onLoadMore: () -> Void
+
+    init(accountID: UUID, currentBalanceMinor: Int64, currencyCode: String, limit: Int, onLoadMore: @escaping () -> Void) {
+        self.currentBalanceMinor = currentBalanceMinor
+        self.currencyCode = currencyCode
+        self.limit = limit
+        self.onLoadMore = onLoadMore
+        var descriptor = FetchDescriptor<Posting>(
+            predicate: #Predicate<Posting> { posting in
+                posting.accountIdentifier == accountID && posting.entryStatusRaw == "confirmed"
+            },
+            sortBy: [SortDescriptor(\Posting.createdAt, order: .reverse)]
+        )
+        descriptor.fetchLimit = limit + 1
+        _postings = Query(descriptor)
+    }
+
+    private var displayedPostings: [Posting] {
+        Array(postings.prefix(limit))
+    }
+
+    private var hasMore: Bool {
+        postings.count > limit
+    }
+
+    private var monthSections: [AccountMonthSection] {
+        let calendar = Calendar.current
+        var runningBalances: [UUID: Int64] = [:]
+        var balance = currentBalanceMinor
+        for posting in displayedPostings {
+            runningBalances[posting.id] = balance
+            balance -= posting.amountMinor
+        }
+
+        let monthGrouped = Dictionary(grouping: displayedPostings) { posting in
+            let date = posting.occurredAt ?? posting.createdAt
+            return calendar.dateInterval(of: .month, for: date)?.start ?? calendar.startOfDay(for: date)
+        }
+
+        return monthGrouped.map { monthStart, monthPostings in
+            let interval = calendar.dateInterval(of: .month, for: monthStart) ?? DateInterval(start: monthStart, duration: 0)
+            var outflow: Int64 = 0
+            var inflow: Int64 = 0
+            for p in monthPostings {
+                if p.amountMinor < 0 {
+                    outflow -= p.amountMinor
+                } else if p.amountMinor > 0 {
+                    inflow += p.amountMinor
+                }
+            }
+
+            let dayGrouped = Dictionary(grouping: monthPostings) {
+                calendar.startOfDay(for: $0.occurredAt ?? $0.createdAt)
+            }
+
+            let daySections = dayGrouped.map { date, dayPostings in
+                let sortedPostings = dayPostings.sorted {
+                    ($0.occurredAt ?? $0.createdAt) > ($1.occurredAt ?? $1.createdAt)
+                }
+                let items = sortedPostings.map { posting in
+                    AccountPostingItem(
+                        posting: posting,
+                        balanceMinor: runningBalances[posting.id] ?? currentBalanceMinor
+                    )
+                }
+                let dayOutflow = -dayPostings.filter { $0.amountMinor < 0 }.reduce(0) { $0 + $1.amountMinor }
+                return AccountDaySection(date: date, outflowMinor: dayOutflow, items: items)
+            }
+            .sorted { $0.date > $1.date }
+
+            return AccountMonthSection(
+                monthStart: monthStart,
+                interval: interval,
+                outflowMinor: outflow,
+                inflowMinor: inflow,
+                daySections: daySections
+            )
+        }
+        .sorted { $0.monthStart > $1.monthStart }
+    }
+
+    private func isMonthExpanded(_ monthStart: Date, recentTwo: Set<Date>) -> Bool {
+        if let userPref = userToggledMonths[monthStart] {
+            return userPref
+        }
+        return recentTwo.contains(monthStart)
+    }
+
+    private func toggleMonth(_ monthStart: Date, recentTwo: Set<Date>) {
+        withAnimation(.snappy(duration: 0.22)) {
+            let current = isMonthExpanded(monthStart, recentTwo: recentTwo)
+            userToggledMonths[monthStart] = !current
+        }
+    }
+
+    private func triggerPrefetch() {
+        guard hasMore, !isPrefetching else { return }
+        isPrefetching = true
+        onLoadMore()
+    }
+
+    var body: some View {
+        let sections = monthSections
+        let recentTwo = Set(sections.prefix(2).map(\.monthStart))
+        let prefetchSentinelID = sections.suffix(2).first?.id
+
+        LazyVStack(spacing: 16) {
+            if displayedPostings.isEmpty {
+                Text("暂无流水")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            } else {
+                ForEach(sections) { section in
+                    let expanded = isMonthExpanded(section.monthStart, recentTwo: recentTwo)
+                    AccountMonthCard(
+                        section: section,
+                        expanded: expanded,
+                        currencyCode: currencyCode,
+                        onToggle: {
+                            toggleMonth(section.monthStart, recentTwo: recentTwo)
+                        },
+                        onSelectPosting: { posting in
+                            selectedPosting = posting
+                        }
+                    )
+                    .onAppear {
+                        if section.id == prefetchSentinelID {
+                            triggerPrefetch()
+                        }
+                    }
+                }
+
+                if hasMore {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("正在加载更早流水...")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(hex: "A1A2A5"))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .task(id: limit) {
+                        guard hasMore else { return }
+                        try? await Task.sleep(nanoseconds: 200_000_000)
+                        guard hasMore else { return }
+                        triggerPrefetch()
+                    }
+                } else if displayedPostings.count >= 20 {
+                    Text("已加载全部流水")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(hex: "C5C5C8"))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                }
+            }
+        }
+        .navigationDestination(item: $selectedPosting) { posting in
+            AccountPostingDestination(posting: posting)
+        }
+        .onChange(of: selectedPosting) { _, posting in
+            if posting != nil { swipeController.closeAll() }
+        }
+        .onChange(of: limit) { _, _ in
+            isPrefetching = false
+        }
+        .onChange(of: postings.count) { _, _ in
+            isPrefetching = false
+        }
+    }
+}
+
+private struct AccountMonthCard: View {
+    let section: AccountMonthSection
+    let expanded: Bool
+    let currencyCode: String
+    let onToggle: () -> Void
+    let onSelectPosting: (Posting) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            monthHeader(
+                interval: section.interval,
+                outflowMinor: section.outflowMinor,
+                inflowMinor: section.inflowMinor,
+                expanded: expanded
+            )
+
+            if expanded {
+                ForEach(section.daySections) { dayGroup in
+                    HStack {
+                        Text(dayGroup.date, format: .dateTime.month(.twoDigits).day(.twoDigits).weekday())
+                        Spacer()
+                        if dayGroup.outflowMinor > 0 {
+                            Text("流出: \(MoneyValue.formatted(dayGroup.outflowMinor, currencyCode: currencyCode))")
+                        }
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color(hex: "FAFAFA"))
+
+                    ForEach(dayGroup.items) { item in
+                        SwipeableAccountPostingRow(
+                            posting: item.posting,
+                            balanceMinor: item.balanceMinor
+                        ) {
+                            onSelectPosting(item.posting)
+                        }
+                        if item.id != dayGroup.items.last?.id {
+                            Divider().padding(.leading, 62)
+                        }
+                    }
+                }
+            }
+        }
+        .background(.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private func monthHeader(interval: DateInterval, outflowMinor: Int64, inflowMinor: Int64, expanded: Bool) -> some View {
+        Button(action: onToggle) {
+            VStack(spacing: 6) {
+                HStack {
+                    HStack(spacing: 6) {
+                        Text(interval.start, format: .dateTime.year().month(.twoDigits))
+                            .font(.system(size: 20, weight: .bold))
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Color(hex: "C5C5C8"))
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 3) {
+                        Text("流出: \(MoneyValue.formatted(outflowMinor, currencyCode: currencyCode))")
+                            .foregroundStyle(AppTheme.expense)
+                        Text("流入: \(MoneyValue.formatted(inflowMinor, currencyCode: currencyCode))")
+                            .foregroundStyle(AppTheme.income)
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                }
+                HStack {
+                    Text("\(interval.start.formatted(.dateTime.month(.twoDigits).day(.twoDigits))) - \(interval.end.addingTimeInterval(-1).formatted(.dateTime.month(.twoDigits).day(.twoDigits)))")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color(hex: "F0F1F2"), in: RoundedRectangle(cornerRadius: 5))
+                    Spacer()
+                }
+            }
+            .padding(16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.tactile)
+        .accessibilityLabel(expanded ? "收起该月流水" : "展开该月流水")
+        .accessibilityIdentifier("account-month-header")
+    }
+}
+
+private struct SwipeableAccountPostingRow: View {
+    @Environment(\.modelContext) private var modelContext
+    @State private var offset: CGFloat = 0
+    @State private var isDragging = false
+    @State private var showsCopyEditor = false
+    @State private var showsRefund = false
+    @State private var showsDeleteConfirmation = false
+    @State private var refundUnavailableMessage: String?
+    @State private var errorMessage: String?
+    let posting: Posting
+    let balanceMinor: Int64
+    let onOpen: () -> Void
+
+    private let actionWidth: CGFloat = 64
+    private var maximumOffset: CGFloat { actionWidth * 3 }
+
+    var body: some View {
+        SwipeRevealRow(rowID: posting.id, offset: $offset, isDragging: $isDragging, maximumOffset: maximumOffset) {
+            LedgerRowSwipeActions(
+                actionWidth: actionWidth,
+                onCopy: {
+                    if posting.entry != nil {
+                        showsCopyEditor = true
+                    } else {
+                        errorMessage = "找不到对应流水"
+                    }
+                    offset = 0
+                },
+                onRefund: {
+                    if let entry = posting.entry {
+                        if entry.kind == .expense {
+                            showsRefund = true
+                        } else {
+                            refundUnavailableMessage = entry.kind == .refund ? "退款记录不能再退款" : "只能对支出账单退款"
+                        }
+                    } else {
+                        errorMessage = "找不到对应流水"
+                    }
+                    offset = 0
+                },
+                onDelete: {
+                    showsDeleteConfirmation = true
+                    offset = 0
+                }
+            )
+        } content: {
+            AccountPostingRow(posting: posting, balanceMinor: balanceMinor)
+                .frame(maxWidth: .infinity)
+                .background(Color.white)
+                .contentShape(Rectangle())
+                .accessibilityIdentifier("account-transaction-row")
+                .onTapGesture {
+                    if offset == 0 { onOpen() }
+                    else { close() }
+                }
+        }
+        .clipped()
+        .sheet(isPresented: $showsCopyEditor) {
+            if let entry = posting.entry { TransactionEditorView(template: entry) }
+        }
+        .sheet(isPresented: $showsRefund) {
+            if let entry = posting.entry { RefundEditorSheet(entry: entry) {} }
+        }
+        .confirmationDialog("确定删除这笔流水？", isPresented: $showsDeleteConfirmation, titleVisibility: .visible) {
+            Button("删除", role: .destructive, action: deleteEntry)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("删除后账户余额会同步恢复。")
+        }
+        .alert("无法退款", isPresented: Binding(
+            get: { refundUnavailableMessage != nil },
+            set: { if !$0 { refundUnavailableMessage = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(refundUnavailableMessage ?? "")
+        }
+        .alert("操作失败", isPresented: Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private func close() {
+        withAnimation(.snappy(duration: 0.18)) { offset = 0 }
+    }
+
+    private func deleteEntry() {
+        guard let entry = posting.entry else { return }
+        do { try TransactionWriter.delete(entry, in: modelContext) }
+        catch { errorMessage = error.localizedDescription }
+    }
+}
+
+private struct AccountPostingDestination: View {
+    let posting: Posting
+
+    var body: some View {
+        if let entry = posting.entry {
+            TransactionDetailView(entry: entry)
+        } else {
+            ContentUnavailableView("流水不存在", systemImage: "doc.questionmark")
+        }
+    }
+}
+
+private struct AccountPostingRow: View {
+    let posting: Posting
+    let balanceMinor: Int64
+
+    private var kind: EntryKind { EntryKind(rawValue: posting.entryKindRaw ?? "") ?? .expense }
+
+    private var transferRoute: String? {
+        guard kind == .transfer, let entry = posting.entry else { return nil }
+        let source = entry.postings.first(where: { $0.amountMinor < 0 })?.account?.name ?? "未知账户"
+        let destination = entry.postings.first(where: { $0.amountMinor > 0 })?.account?.name ?? "未知账户"
+        return "\(source) → \(destination)"
+    }
+
+    var body: some View {
+        HStack(alignment: .transactionSummaryCenter, spacing: 12) {
+            if let entry = posting.entry {
+                TransactionCategoryIconView(entry: entry)
+            } else {
+                TransactionKindIconView(kind: kind)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(posting.entryCategoryName?.isEmpty == false ? posting.entryCategoryName ?? "" : kind.title)
+                        .font(.system(size: 16, weight: .semibold))
+                    HStack(spacing: 4) {
+                        Text((posting.occurredAt ?? posting.createdAt).formatted(date: .omitted, time: .shortened))
+                            .fixedSize()
+                        if let note = posting.entry?.note, !note.isEmpty {
+                            Text("· \(note)")
+                                .lineLimit(1)
+                        }
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                }
+                .alignmentGuide(.transactionSummaryCenter) { $0[VerticalAlignment.center] }
+                if let route = transferRoute {
+                    Text(route)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if let entry = posting.entry, entry.kind == .expense {
+                    let refundedMinor = TransactionMetadataStore.refundedMinor(for: entry.id)
+                    if refundedMinor > 0 {
+                        Text("已退款 \(MoneyValue.formatted(refundedMinor, currencyCode: posting.currencyCode))")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(AppTheme.expense)
+                    }
+                }
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 3) {
+                Text("\(posting.amountMinor > 0 ? "+" : "")\(MoneyValue.formatted(posting.amountMinor, currencyCode: posting.currencyCode))")
+                    .font(.system(size: 16, weight: .medium))
+                Text("余额：\(MoneyValue.formatted(balanceMinor, currencyCode: posting.currencyCode))")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .layoutPriority(1)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+        .contentShape(Rectangle())
+    }
+}

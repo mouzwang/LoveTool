@@ -1,0 +1,13 @@
+{
+  "images" : [
+    {
+      "filename" : "account-type-other-funds.png",
+      "idiom" : "universal",
+      "scale" : "1x"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
