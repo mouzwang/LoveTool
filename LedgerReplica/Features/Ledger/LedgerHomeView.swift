@@ -5,6 +5,8 @@ struct LedgerHomeView: View {
     @Environment(RowSwipeController.self) private var swipeController
     @State private var month = Date()
     @State private var path = NavigationPath()
+    @State private var isSearchActive = false
+    @State private var searchText = ""
     let onAdd: () -> Void
 
     init(onAdd: @escaping () -> Void, onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in }) {
@@ -22,10 +24,59 @@ struct LedgerHomeView: View {
                         Button(action: {}) { Image(systemName: "arrow.left.arrow.right") }
                             .accessibilityLabel("切换账本")
                         Spacer()
-                        Button(action: {}) { Image(systemName: "ellipsis.circle.fill") }
-                            .accessibilityLabel("更多选项")
+                        HStack(spacing: 18) {
+                            Button(action: {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    isSearchActive.toggle()
+                                    if !isSearchActive {
+                                        searchText = ""
+                                    }
+                                }
+                            }) {
+                                Image(systemName: isSearchActive ? "magnifyingglass.circle.fill" : "magnifyingglass")
+                            }
+                            .accessibilityLabel(isSearchActive ? "收起搜索" : "搜索当月流水")
+
+                            Button(action: {}) { Image(systemName: "ellipsis.circle.fill") }
+                                .accessibilityLabel("更多选项")
+                        }
                     }
+                    .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(AppTheme.blue)
+
+                    if isSearchActive {
+                        HStack(spacing: 10) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(Color(hex: "8D8D92"))
+                                TextField("搜索当月备注、分类、金额、账户", text: $searchText)
+                                    .font(.system(size: 14))
+                                    .textFieldStyle(.plain)
+                                    .autocorrectionDisabled()
+                                if !searchText.isEmpty {
+                                    Button(action: { searchText = "" }) {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(Color(hex: "8D8D92"))
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                            Button("取消") {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    isSearchActive = false
+                                    searchText = ""
+                                }
+                            }
+                            .font(.system(size: 14))
+                            .foregroundStyle(AppTheme.blue)
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
 
                     HStack {
                         Text("默认账本")
@@ -72,7 +123,7 @@ struct LedgerHomeView: View {
                         .background(.white, in: Capsule())
                     }
 
-                    LedgerMonthContent(month: month, onNavigationDepthChanged: onNavigationDepthChanged)
+                    LedgerMonthContent(month: month, searchText: isSearchActive ? searchText : "", onNavigationDepthChanged: onNavigationDepthChanged)
                         .id(Calendar.current.dateInterval(of: .month, for: month)?.start)
                 }
                 .padding(.horizontal, 16)
@@ -96,9 +147,10 @@ private struct LedgerMonthContent: View {
     @Environment(RowSwipeController.self) private var swipeController
     @Query private var entries: [LedgerEntry]
     let month: Date
+    let searchText: String
     let onNavigationDepthChanged: (Bool) -> Void
 
-    init(month: Date, onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in }) {
+    init(month: Date, searchText: String = "", onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in }) {
         let interval = Calendar.current.dateInterval(of: .month, for: month)
         let start = interval?.start ?? month
         let end = interval?.end ?? month
@@ -110,7 +162,24 @@ private struct LedgerMonthContent: View {
             sort: [SortDescriptor(\LedgerEntry.occurredAt, order: .reverse)]
         )
         self.month = month
+        self.searchText = searchText
         self.onNavigationDepthChanged = onNavigationDepthChanged
+    }
+
+    private var filteredEntries: [LedgerEntry] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return entries }
+        return entries.filter { entry in
+            if entry.categoryName.localizedCaseInsensitiveContains(query) { return true }
+            if entry.note.localizedCaseInsensitiveContains(query) { return true }
+            if let account = entry.accountDisplayText, account.localizedCaseInsensitiveContains(query) { return true }
+            if entry.postings.contains(where: { $0.account?.name.localizedCaseInsensitiveContains(query) == true }) { return true }
+            let formatted = MoneyValue.formatted(entry.amountMinor)
+            if formatted.contains(query) { return true }
+            let raw = String(Double(entry.amountMinor) / 100.0)
+            if raw.contains(query) { return true }
+            return false
+        }
     }
 
     private var summary: LedgerMonthSummary {
@@ -118,30 +187,55 @@ private struct LedgerMonthContent: View {
     }
 
     var body: some View {
-        NavigationLink {
-            TransactionListView(entries: entries.filter { $0.kind == .expense })
-                .onAppear { swipeController.closeAll() }
-        } label: {
-            SummaryCard(
-                title: "总支出",
-                value: MoneyValue.formatted(summary.expenseMinor),
-                firstFooter: "总收入 \(MoneyValue.formatted(summary.incomeMinor))",
-                secondFooter: "月结余 \(MoneyValue.formatted(summary.balanceMinor))",
-                showsPager: true
-            )
-        }
-        .buttonStyle(.tactile)
-        .accessibilityLabel("查看本月支出明细")
+        if !searchText.isEmpty {
+            HStack {
+                Text("\(month, format: .dateTime.month())搜索 · 找到 \(filteredEntries.count) 条")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(AppTheme.secondaryText)
+                Spacer()
+            }
+            .padding(.horizontal, 4)
 
-        if entries.isEmpty {
-            Text("本月暂无数据")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color(hex: "D5D5D7"))
+            if filteredEntries.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 36))
+                        .foregroundStyle(Color(hex: "D5D5D7"))
+                    Text("本月未找到包含“\(searchText)”的账单")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Color(hex: "8D8D92"))
+                }
                 .frame(maxWidth: .infinity)
-                .padding(.top, 84)
-                .accessibilityIdentifier("ledger-empty-state")
+                .padding(.top, 60)
+            } else {
+                TransactionRows(entries: filteredEntries, onNavigationDepthChanged: onNavigationDepthChanged)
+            }
         } else {
-            TransactionRows(entries: entries, onNavigationDepthChanged: onNavigationDepthChanged)
+            NavigationLink {
+                TransactionListView(entries: entries.filter { $0.kind == .expense })
+                    .onAppear { swipeController.closeAll() }
+            } label: {
+                SummaryCard(
+                    title: "总支出",
+                    value: MoneyValue.formatted(summary.expenseMinor),
+                    firstFooter: "总收入 \(MoneyValue.formatted(summary.incomeMinor))",
+                    secondFooter: "月结余 \(MoneyValue.formatted(summary.balanceMinor))",
+                    showsPager: true
+                )
+            }
+            .buttonStyle(.tactile)
+            .accessibilityLabel("查看本月支出明细")
+
+            if entries.isEmpty {
+                Text("本月暂无数据")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color(hex: "D5D5D7"))
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 84)
+                    .accessibilityIdentifier("ledger-empty-state")
+            } else {
+                TransactionRows(entries: entries, onNavigationDepthChanged: onNavigationDepthChanged)
+            }
         }
     }
 }
@@ -301,19 +395,26 @@ private struct SwipeableTransactionRow: View {
     }
 }
 
-private struct TransactionRow: View {
+struct TransactionRow: View {
     let entry: LedgerEntry
+    var showsLedger: Bool = false
 
     private var accountText: String {
+        let baseAccount: String
         if let accountDisplayText = entry.accountDisplayText, !accountDisplayText.isEmpty {
-            return accountDisplayText
-        }
-        if entry.kind == .transfer {
+            baseAccount = accountDisplayText
+        } else if entry.kind == .transfer {
             let source = entry.postings.first(where: { $0.amountMinor < 0 })?.account?.name ?? "未知账户"
             let destination = entry.postings.first(where: { $0.amountMinor > 0 })?.account?.name ?? "未知账户"
-            return "\(source) → \(destination)"
+            baseAccount = "\(source) → \(destination)"
+        } else {
+            baseAccount = entry.postings.first?.account?.name ?? "未关联账户"
         }
-        return entry.postings.first?.account?.name ?? "未关联账户"
+
+        if showsLedger, let ledgerName = entry.ledger?.name, !ledgerName.isEmpty {
+            return "\(ledgerName) · \(baseAccount)"
+        }
+        return baseAccount
     }
 
     var body: some View {

@@ -11,6 +11,7 @@ struct AccountsView: View {
     @State private var path: [UUID] = []
     @State private var groupOrder: [AccountGroup] = AccountGroupOrder.load()
     @State private var showSortView = false
+    @State private var showGlobalSearch = false
     let onAdd: () -> Void
     let onNavigationDepthChanged: (Bool) -> Void
 
@@ -35,8 +36,17 @@ struct AccountsView: View {
                             .accessibilityLabel("添加账户")
                             .accessibilityIdentifier("添加账户")
                         Spacer()
-                        Button(action: { showSortView = true }) { Image(systemName: "ellipsis.circle.fill") }
+                        HStack(spacing: 18) {
+                            Button(action: { showGlobalSearch = true }) {
+                                Image(systemName: "magnifyingglass")
+                            }
+                            .accessibilityLabel("全局搜索")
+
+                            Button(action: { showSortView = true }) {
+                                Image(systemName: "ellipsis.circle.fill")
+                            }
                             .accessibilityLabel("更多选项")
+                        }
                     }
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(AppTheme.blue)
@@ -123,6 +133,9 @@ struct AccountsView: View {
                 groupOrder = AccountGroupOrder.load()
             }) {
                 AccountSortView(accounts: accounts)
+            }
+            .sheet(isPresented: $showGlobalSearch) {
+                GlobalSearchView()
             }
         }
     }
