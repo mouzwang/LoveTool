@@ -351,4 +351,37 @@ final class TransactionWriterTests: XCTestCase {
         XCTAssertEqual(expense.amountMinor, 1_000)
         XCTAssertEqual(account.currentBalanceMinor, 10_000)
     }
+
+    func testAccountTypeModificationUpdatesMetadata() throws {
+        let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: Schema(versionedSchema: LedgerSchemaV3.self), configurations: configuration)
+        let context = container.mainContext
+        let ledger = Ledger(name: "测试账本", currencyCode: "CNY")
+        let account = Account(name: "现金", kind: .cash, typeName: "现金钱包", systemSymbol: "wallet.pass", colorHex: "F6B51F", openingBalanceMinor: 10_000, ledger: ledger)
+        context.insert(ledger)
+        context.insert(account)
+        try context.save()
+
+        XCTAssertEqual(account.group, .funds)
+        XCTAssertEqual(account.typeName, "现金钱包")
+
+        // Simulate user picking 信用卡 -> 招商银行
+        let creditOption = AccountTypeOption.all.first(where: { $0.id == "credit-card" })!
+        let bankOption = BankOption.allBanks.first(where: { $0.name == "招商银行" })!
+
+        account.name = "招行信用卡"
+        account.group = creditOption.group
+        account.kind = creditOption.kind
+        account.typeName = bankOption.name
+        account.systemSymbol = bankOption.brandAssetName ?? creditOption.systemSymbol
+        account.colorHex = bankOption.colorHex
+        try ChangeJournal.recordAccount(account, op: .upsert, in: context)
+        try context.save()
+
+        XCTAssertEqual(account.group, .credit)
+        XCTAssertEqual(account.kind, .creditCard)
+        XCTAssertEqual(account.typeName, "招商银行")
+        XCTAssertEqual(account.name, "招行信用卡")
+        XCTAssertTrue(account.systemSymbol.hasPrefix("bank-"))
+    }
 }

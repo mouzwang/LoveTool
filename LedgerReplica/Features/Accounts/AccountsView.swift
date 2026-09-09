@@ -710,8 +710,13 @@ private struct AccountEditView: View {
     @State private var name: String
     @State private var note: String
     @State private var group: AccountGroup
+    @State private var kind: AccountKind
+    @State private var typeName: String
+    @State private var systemSymbol: String
+    @State private var colorHex: String
     @State private var includesInNetWorth: Bool
     @State private var isSelectable: Bool
+    @State private var showsTypePicker = false
     @State private var saveError: String?
 
     init(account: Account) {
@@ -719,6 +724,10 @@ private struct AccountEditView: View {
         _name = State(initialValue: account.name)
         _note = State(initialValue: account.note)
         _group = State(initialValue: account.group)
+        _kind = State(initialValue: account.kind)
+        _typeName = State(initialValue: account.typeName)
+        _systemSymbol = State(initialValue: account.systemSymbol)
+        _colorHex = State(initialValue: account.colorHex)
         _includesInNetWorth = State(initialValue: account.includesInNetWorth)
         _isSelectable = State(initialValue: account.isSelectable)
     }
@@ -726,17 +735,27 @@ private struct AccountEditView: View {
     var body: some View {
         Form {
             Section {
-                NavigationLink {
-                    AccountGroupPickerView(selection: $group)
+                Button {
+                    showsTypePicker = true
                 } label: {
                     HStack(spacing: 13) {
-                        LedgerAccountIconView(account: account, size: 42)
+                        LedgerAccountIconView(name: name, typeName: typeName, systemSymbol: systemSymbol, colorHex: colorHex, size: 42)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(group.title).font(.system(size: 17, weight: .semibold))
-                            Text(account.typeName).font(.system(size: 12)).foregroundStyle(.secondary)
+                            Text(group.title)
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.primary)
+                            Text(typeName)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
                         }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.tertiary)
                     }
                 }
+                .buttonStyle(.plain)
+
                 LabeledContent("账户名称") {
                     TextField("账户名称", text: $name)
                         .multilineTextAlignment(.trailing)
@@ -766,6 +785,20 @@ private struct AccountEditView: View {
                 Button("保存", action: save).fontWeight(.semibold)
             }
         }
+        .sheet(isPresented: $showsTypePicker) {
+            AccountTypeSelectionSheet(selectedTypeName: typeName) { option, bank in
+                let oldTypeName = self.typeName
+                self.group = option.group
+                self.kind = option.kind
+                let newTypeName = bank?.name ?? option.name
+                self.typeName = newTypeName
+                self.systemSymbol = bank?.brandAssetName ?? option.systemSymbol
+                self.colorHex = bank?.colorHex ?? option.colorHex
+                if name.isEmpty || name == oldTypeName {
+                    name = newTypeName
+                }
+            }
+        }
         .alert("保存失败", isPresented: Binding(
             get: { saveError != nil },
             set: { if !$0 { saveError = nil } }
@@ -785,6 +818,10 @@ private struct AccountEditView: View {
         account.name = trimmedName
         account.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
         account.group = group
+        account.kind = kind
+        account.typeName = typeName
+        account.systemSymbol = systemSymbol
+        account.colorHex = colorHex
         account.includesInNetWorth = includesInNetWorth
         account.isSelectable = isSelectable
         account.updatedAt = .now
@@ -795,30 +832,6 @@ private struct AccountEditView: View {
         } catch {
             saveError = error.localizedDescription
         }
-    }
-}
-
-private struct AccountGroupPickerView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Binding var selection: AccountGroup
-
-    var body: some View {
-        List(AccountGroup.allCases) { group in
-            Button {
-                selection = group
-                dismiss()
-            } label: {
-                HStack {
-                    Text(group.title).foregroundStyle(.primary)
-                    Spacer()
-                    if selection == group {
-                        Image(systemName: "checkmark").foregroundStyle(AppTheme.blue)
-                    }
-                }
-            }
-        }
-        .navigationTitle("选择分类")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

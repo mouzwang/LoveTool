@@ -41,7 +41,7 @@ enum AccountCreationRoute: Hashable {
     case accountForm(AccountTypeOption, BankOption?)
 }
 
-private struct AccountIconView: View {
+struct AccountIconView: View {
     let systemSymbol: String
     let colorHex: String
     let brandAssetName: String?
@@ -94,6 +94,14 @@ struct LedgerAccountIconView: View {
         self.size = size
     }
 
+    init(name: String, typeName: String, systemSymbol: String, colorHex: String, size: CGFloat) {
+        self.accountName = name
+        self.typeName = typeName
+        self.systemSymbol = systemSymbol
+        self.colorHex = colorHex
+        self.size = size
+    }
+
     var body: some View {
         if let assetName = LedgerAccountIconResolver.assetName(name: accountName, typeName: typeName, systemSymbol: systemSymbol),
            assetName.hasPrefix("bank-logo-") || UIImage(named: assetName) != nil {
@@ -139,8 +147,9 @@ enum LedgerAccountIconResolver {
 
 }
 
-private struct BankSelectionView: View {
+struct BankSelectionView: View {
     let option: AccountTypeOption
+    var selectedBankName: String? = nil
     let onSelect: (BankOption) -> Void
 
     var body: some View {
@@ -153,9 +162,15 @@ private struct BankSelectionView: View {
                             Text(bank.name)
                                 .foregroundStyle(.primary)
                             Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.tertiary)
+                            if let selectedBankName, selectedBankName == bank.name {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(AppTheme.blue)
+                            } else {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
                         }
                     }
                 }
@@ -168,6 +183,12 @@ private struct BankSelectionView: View {
                                 AccountIconView(systemSymbol: "building.columns", colorHex: bank.colorHex, brandAssetName: bank.brandAssetName, size: 38)
                                 Text(bank.name)
                                     .foregroundStyle(.primary)
+                                Spacer()
+                                if let selectedBankName, selectedBankName == bank.name {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundStyle(AppTheme.blue)
+                                }
                             }
                         }
                     }
@@ -179,7 +200,8 @@ private struct BankSelectionView: View {
     }
 }
 
-private struct AccountTypePickerView: View {
+struct AccountTypePickerView: View {
+    var selectedTypeName: String? = nil
     let onSelect: (AccountTypeOption) -> Void
 
     var body: some View {
@@ -196,9 +218,16 @@ private struct AccountTypePickerView: View {
                                     .font(.system(size: 17, weight: .semibold))
                                     .foregroundStyle(.primary)
                                 Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(.tertiary)
+                                if let selectedTypeName, selectedTypeName == option.name {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundStyle(AppTheme.blue)
+                                }
+                                if option.needsBankSelection {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
                             }
                         }
                     }
@@ -207,6 +236,44 @@ private struct AccountTypePickerView: View {
         }
         .navigationTitle("选择类型")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+enum AccountTypeSelectionRoute: Hashable {
+    case bankSelection(AccountTypeOption)
+}
+
+struct AccountTypeSelectionSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var path: [AccountTypeSelectionRoute] = []
+    var selectedTypeName: String? = nil
+    let onSelect: (AccountTypeOption, BankOption?) -> Void
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            AccountTypePickerView(selectedTypeName: selectedTypeName) { option in
+                if option.needsBankSelection {
+                    path.append(.bankSelection(option))
+                } else {
+                    onSelect(option, nil)
+                    dismiss()
+                }
+            }
+            .navigationDestination(for: AccountTypeSelectionRoute.self) { route in
+                switch route {
+                case .bankSelection(let option):
+                    BankSelectionView(option: option, selectedBankName: selectedTypeName) { bank in
+                        onSelect(option, bank)
+                        dismiss()
+                    }
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+        }
     }
 }
 

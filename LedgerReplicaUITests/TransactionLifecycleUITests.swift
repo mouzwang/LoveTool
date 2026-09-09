@@ -149,6 +149,9 @@ final class TransactionLifecycleUITests: XCTestCase {
         assetsTab.tap()
         app.buttons["添加账户"].firstMatch.tap()
         app.buttons["储蓄卡"].tap()
+        let bank = app.buttons["招商银行"]
+        XCTAssertTrue(bank.waitForExistence(timeout: 5))
+        bank.tap()
 
         let nameField = app.textFields["account-name-field"]
         XCTAssertTrue(nameField.waitForExistence(timeout: 5))
