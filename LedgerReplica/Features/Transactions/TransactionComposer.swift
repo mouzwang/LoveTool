@@ -75,41 +75,40 @@ extension VerticalAlignment {
 
 /// Uses the same category mapping as the composer, including imported subcategories.
 struct TransactionCategoryIconView: View {
-    let entry: LedgerEntry
-    @Query private var categories: [LedgerCategory]
+    let categoryName: String
+    let sourceIdentifier: String?
+    let kind: EntryKind
 
     init(entry: LedgerEntry) {
-        self.entry = entry
-        let sourceID = entry.categorySourceIdentifier
-        let name = entry.categoryName
-        let kind = entry.kindRaw
-        _categories = Query(filter: #Predicate<LedgerCategory> { category in
-            category.kindRaw == kind &&
-                ((sourceID != nil && category.sourceIdentifier == sourceID) || category.name == name)
-        })
+        self.categoryName = entry.categoryName
+        self.sourceIdentifier = entry.categorySourceIdentifier
+        self.kind = entry.kind
+    }
+
+    init(categoryName: String, sourceIdentifier: String? = nil, kind: EntryKind) {
+        self.categoryName = categoryName
+        self.sourceIdentifier = sourceIdentifier
+        self.kind = kind
     }
 
     private var icon: CategoryIcon {
-        let scoped = categories.filter { $0.ledger == nil || $0.ledger?.id == entry.ledger?.id }
-        let category = scoped.first { entry.categorySourceIdentifier != nil && $0.sourceIdentifier == entry.categorySourceIdentifier }
-            ?? scoped.first { $0.name == entry.categoryName }
-        return CategorySymbolResolver.icon(
-            for: category?.name ?? entry.categoryName,
+        CategorySymbolResolver.icon(
+            for: categoryName,
             parentName: nil,
-            sourceIdentifier: category?.sourceIdentifier ?? entry.categorySourceIdentifier,
-            storedSymbol: category?.systemSymbol ?? "",
-            kind: entry.kind
+            sourceIdentifier: sourceIdentifier,
+            storedSymbol: "",
+            kind: kind
         )
     }
 
     var body: some View {
         Group {
-            if entry.kind == .expense || entry.kind == .income {
+            if kind == .expense || kind == .income {
                 CategoryIconView(assetName: icon.assetName, systemSymbol: icon.systemSymbol, renderingMode: .template)
                     .font(.system(size: 28))
-                    .foregroundStyle(entry.kind == .expense ? AppTheme.expense : AppTheme.income)
+                    .foregroundStyle(kind == .expense ? AppTheme.expense : AppTheme.income)
             } else {
-                TransactionKindIconView(kind: entry.kind)
+                TransactionKindIconView(kind: kind)
             }
         }
         .frame(width: 28, height: 28)

@@ -264,7 +264,7 @@ private struct AccountDetailView: View {
     @State private var showsArchiveConfirmation = false
     @State private var showsEditor = false
     @State private var saveError: String?
-    @State private var postingLimit = 100
+    @State private var postingLimit = 300
     @State private var showsPostings = false
     @Environment(TransactionComposer.self) private var composer
     let account: Account
@@ -297,7 +297,7 @@ private struct AccountDetailView: View {
                         currentBalanceMinor: account.currentBalanceMinor ?? account.openingBalanceMinor,
                         currencyCode: account.currencyCode,
                         limit: postingLimit,
-                        onLoadMore: { postingLimit += 100 }
+                        onLoadMore: { postingLimit += 300 }
                     )
                 } else {
                     AccountPostingsPlaceholder()
@@ -540,15 +540,26 @@ private struct AccountPostingsPlaceholder: View {
     }
 }
 
-private struct AccountPostingItem: Identifiable {
+private struct AccountPostingItem: Identifiable, Sendable {
+    let id: UUID
     let posting: Posting
     let balanceMinor: Int64
-    var id: UUID { posting.id }
+    let categoryName: String
+    let kind: EntryKind
+    let timeText: String
+    let note: String
+    let transferRoute: String?
+    let amountText: String
+    let balanceText: String
+    let isPositive: Bool
+    let refundedMinor: Int64
+    let sourceIdentifier: String?
 }
 
 private struct AccountDaySection: Identifiable {
     let date: Date
-    let outflowMinor: Int64
+    let dateText: String
+    let outflowText: String?
     let items: [AccountPostingItem]
     var id: Date { date }
 }
@@ -556,8 +567,10 @@ private struct AccountDaySection: Identifiable {
 private struct AccountMonthSection: Identifiable {
     let monthStart: Date
     let interval: DateInterval
-    let outflowMinor: Int64
-    let inflowMinor: Int64
+    let monthTitle: String
+    let dateRangeText: String
+    let outflowText: String
+    let inflowText: String
     let daySections: [AccountDaySection]
     var id: Date { monthStart }
 }
@@ -568,6 +581,8 @@ private struct AccountPostingsSection: View {
     @State private var selectedPosting: Posting?
     @State private var userToggledMonths: [Date: Bool] = [:]
     @State private var isPrefetching = false
+    @State private var sections: [AccountMonthSection] = []
+
     let currentBalanceMinor: Int64
     let currencyCode: String
     let limit: Int
@@ -596,21 +611,27 @@ private struct AccountPostingsSection: View {
         postings.count > limit
     }
 
-    private var monthSections: [AccountMonthSection] {
+    private func updateSections() {
+        let displayed = displayedPostings
+        guard !displayed.isEmpty else {
+            sections = []
+            return
+        }
+
         let calendar = Calendar.current
         var runningBalances: [UUID: Int64] = [:]
         var balance = currentBalanceMinor
-        for posting in displayedPostings {
+        for posting in displayed {
             runningBalances[posting.id] = balance
             balance -= posting.amountMinor
         }
 
-        let monthGrouped = Dictionary(grouping: displayedPostings) { posting in
+        let monthGrouped = Dictionary(grouping: displayed) { posting in
             let date = posting.occurredAt ?? posting.createdAt
             return calendar.dateInterval(of: .month, for: date)?.start ?? calendar.startOfDay(for: date)
         }
 
-        return monthGrouped.map { monthStart, monthPostings in
+        let newSections = monthGrouped.map { monthStart, monthPostings -> AccountMonthSection in
             let interval = calendar.dateInterval(of: .month, for: monthStart) ?? DateInterval(start: monthStart, duration: 0)
             var outflow: Int64 = 0
             var inflow: Int64 = 0
@@ -626,30 +647,74 @@ private struct AccountPostingsSection: View {
                 calendar.startOfDay(for: $0.occurredAt ?? $0.createdAt)
             }
 
-            let daySections = dayGrouped.map { date, dayPostings in
+            let daySections = dayGrouped.map { date, dayPostings -> AccountDaySection in
                 let sortedPostings = dayPostings.sorted {
                     ($0.occurredAt ?? $0.createdAt) > ($1.occurredAt ?? $1.createdAt)
                 }
-                let items = sortedPostings.map { posting in
-                    AccountPostingItem(
+                let items = sortedPostings.map { posting -> AccountPostingItem in
+                    let bal = runningBalances[posting.id] ?? currentBalanceMinor
+                    let k = EntryKind(rawValue: posting.entryKindRaw ?? "") ?? .expense
+                    let catName = posting.entryCategoryName?.isEmpty == false ? (posting.entryCategoryName ?? "") : k.title
+                    let time = (posting.occurredAt ?? posting.createdAt).formatted(date: .omitted, time: .shortened)
+                    let sign = posting.amountMinor > 0 ? "+" : ""
+                    let amtStr = "\(sign)\(MoneyValue.formatted(posting.amountMinor, currencyCode: currencyCode))"
+                    let balStr = "余额：\(MoneyValue.formatted(bal, currencyCode: currencyCode))"
+
+                    var transferRoute: String? = nil
+                    if k == .transfer, let entry = posting.entry {
+                        let source = entry.postings.first(where: { $0.amountMinor < 0 })?.account?.name ?? "未知账户"
+                        let destination = entry.postings.first(where: { $0.amountMinor > 0 })?.account?.name ?? "未知账户"
+                        transferRoute = "\(source) → \(destination)"
+                    }
+
+                    let refunded: Int64
+                    if let entry = posting.entry, entry.kind == .expense {
+                        refunded = TransactionMetadataStore.refundedMinor(for: entry.id)
+                    } else {
+                        refunded = 0
+                    }
+
+                    return AccountPostingItem(
+                        id: posting.id,
                         posting: posting,
-                        balanceMinor: runningBalances[posting.id] ?? currentBalanceMinor
+                        balanceMinor: bal,
+                        categoryName: catName,
+                        kind: k,
+                        timeText: time,
+                        note: posting.entry?.note ?? "",
+                        transferRoute: transferRoute,
+                        amountText: amtStr,
+                        balanceText: balStr,
+                        isPositive: posting.amountMinor > 0,
+                        refundedMinor: refunded,
+                        sourceIdentifier: posting.entry?.categorySourceIdentifier
                     )
                 }
                 let dayOutflow = -dayPostings.filter { $0.amountMinor < 0 }.reduce(0) { $0 + $1.amountMinor }
-                return AccountDaySection(date: date, outflowMinor: dayOutflow, items: items)
+                let outflowStr = dayOutflow > 0 ? "流出: \(MoneyValue.formatted(dayOutflow, currencyCode: currencyCode))" : nil
+                let dateStr = date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).weekday())
+                return AccountDaySection(date: date, dateText: dateStr, outflowText: outflowStr, items: items)
             }
             .sorted { $0.date > $1.date }
+
+            let monthTitleStr = interval.start.formatted(.dateTime.year().month(.twoDigits))
+            let rangeStr = "\(interval.start.formatted(.dateTime.month(.twoDigits).day(.twoDigits))) - \(interval.end.addingTimeInterval(-1).formatted(.dateTime.month(.twoDigits).day(.twoDigits)))"
+            let outflowFormatted = MoneyValue.formatted(outflow, currencyCode: currencyCode)
+            let inflowFormatted = MoneyValue.formatted(inflow, currencyCode: currencyCode)
 
             return AccountMonthSection(
                 monthStart: monthStart,
                 interval: interval,
-                outflowMinor: outflow,
-                inflowMinor: inflow,
+                monthTitle: monthTitleStr,
+                dateRangeText: rangeStr,
+                outflowText: outflowFormatted,
+                inflowText: inflowFormatted,
                 daySections: daySections
             )
         }
         .sorted { $0.monthStart > $1.monthStart }
+
+        self.sections = newSections
     }
 
     private func isMonthExpanded(_ monthStart: Date, recentTwo: Set<Date>) -> Bool {
@@ -673,24 +738,28 @@ private struct AccountPostingsSection: View {
     }
 
     var body: some View {
-        let sections = monthSections
         let recentTwo = Set(sections.prefix(2).map(\.monthStart))
         let prefetchSentinelID = sections.suffix(2).first?.id
 
         LazyVStack(spacing: 16) {
-            if displayedPostings.isEmpty {
-                Text("暂无流水")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 48)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            if sections.isEmpty {
+                if displayedPostings.isEmpty {
+                    Text("暂无流水")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 48)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
+                }
             } else {
                 ForEach(sections) { section in
                     let expanded = isMonthExpanded(section.monthStart, recentTwo: recentTwo)
                     AccountMonthCard(
                         section: section,
                         expanded: expanded,
-                        currencyCode: currencyCode,
                         onToggle: {
                             toggleMonth(section.monthStart, recentTwo: recentTwo)
                         },
@@ -706,19 +775,18 @@ private struct AccountPostingsSection: View {
                 }
 
                 if hasMore {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("正在加载更早流水...")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color(hex: "A1A2A5"))
+                    Button(action: triggerPrefetch) {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("加载更多历史流水...")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Color(hex: "A1A2A5"))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .task(id: limit) {
-                        guard hasMore else { return }
-                        try? await Task.sleep(nanoseconds: 200_000_000)
-                        guard hasMore else { return }
+                    .buttonStyle(.plain)
+                    .onAppear {
                         triggerPrefetch()
                     }
                 } else if displayedPostings.count >= 20 {
@@ -733,14 +801,19 @@ private struct AccountPostingsSection: View {
         .navigationDestination(item: $selectedPosting) { posting in
             AccountPostingDestination(posting: posting)
         }
+        .onAppear {
+            updateSections()
+        }
         .onChange(of: selectedPosting) { _, posting in
             if posting != nil { swipeController.closeAll() }
         }
         .onChange(of: limit) { _, _ in
             isPrefetching = false
+            updateSections()
         }
         .onChange(of: postings.count) { _, _ in
             isPrefetching = false
+            updateSections()
         }
     }
 }
@@ -748,26 +821,26 @@ private struct AccountPostingsSection: View {
 private struct AccountMonthCard: View {
     let section: AccountMonthSection
     let expanded: Bool
-    let currencyCode: String
     let onToggle: () -> Void
     let onSelectPosting: (Posting) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             monthHeader(
-                interval: section.interval,
-                outflowMinor: section.outflowMinor,
-                inflowMinor: section.inflowMinor,
+                title: section.monthTitle,
+                rangeText: section.dateRangeText,
+                outflowText: section.outflowText,
+                inflowText: section.inflowText,
                 expanded: expanded
             )
 
             if expanded {
                 ForEach(section.daySections) { dayGroup in
                     HStack {
-                        Text(dayGroup.date, format: .dateTime.month(.twoDigits).day(.twoDigits).weekday())
+                        Text(dayGroup.dateText)
                         Spacer()
-                        if dayGroup.outflowMinor > 0 {
-                            Text("流出: \(MoneyValue.formatted(dayGroup.outflowMinor, currencyCode: currencyCode))")
+                        if let outflow = dayGroup.outflowText {
+                            Text(outflow)
                         }
                     }
                     .font(.system(size: 12))
@@ -778,8 +851,7 @@ private struct AccountMonthCard: View {
 
                     ForEach(dayGroup.items) { item in
                         SwipeableAccountPostingRow(
-                            posting: item.posting,
-                            balanceMinor: item.balanceMinor
+                            item: item
                         ) {
                             onSelectPosting(item.posting)
                         }
@@ -794,12 +866,12 @@ private struct AccountMonthCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
-    private func monthHeader(interval: DateInterval, outflowMinor: Int64, inflowMinor: Int64, expanded: Bool) -> some View {
+    private func monthHeader(title: String, rangeText: String, outflowText: String, inflowText: String, expanded: Bool) -> some View {
         Button(action: onToggle) {
             VStack(spacing: 6) {
                 HStack {
                     HStack(spacing: 6) {
-                        Text(interval.start, format: .dateTime.year().month(.twoDigits))
+                        Text(title)
                             .font(.system(size: 20, weight: .bold))
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 12, weight: .bold))
@@ -807,15 +879,15 @@ private struct AccountMonthCard: View {
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 3) {
-                        Text("流出: \(MoneyValue.formatted(outflowMinor, currencyCode: currencyCode))")
+                        Text("流出: \(outflowText)")
                             .foregroundStyle(AppTheme.expense)
-                        Text("流入: \(MoneyValue.formatted(inflowMinor, currencyCode: currencyCode))")
+                        Text("流入: \(inflowText)")
                             .foregroundStyle(AppTheme.income)
                     }
                     .font(.system(size: 13, weight: .semibold))
                 }
                 HStack {
-                    Text("\(interval.start.formatted(.dateTime.month(.twoDigits).day(.twoDigits))) - \(interval.end.addingTimeInterval(-1).formatted(.dateTime.month(.twoDigits).day(.twoDigits)))")
+                    Text(rangeText)
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 8)
@@ -842,19 +914,18 @@ private struct SwipeableAccountPostingRow: View {
     @State private var showsDeleteConfirmation = false
     @State private var refundUnavailableMessage: String?
     @State private var errorMessage: String?
-    let posting: Posting
-    let balanceMinor: Int64
+    let item: AccountPostingItem
     let onOpen: () -> Void
 
     private let actionWidth: CGFloat = 64
     private var maximumOffset: CGFloat { actionWidth * 3 }
 
     var body: some View {
-        SwipeRevealRow(rowID: posting.id, offset: $offset, isDragging: $isDragging, maximumOffset: maximumOffset) {
+        SwipeRevealRow(rowID: item.id, offset: $offset, isDragging: $isDragging, maximumOffset: maximumOffset) {
             LedgerRowSwipeActions(
                 actionWidth: actionWidth,
                 onCopy: {
-                    if posting.entry != nil {
+                    if item.posting.entry != nil {
                         showsCopyEditor = true
                     } else {
                         errorMessage = "找不到对应流水"
@@ -862,7 +933,7 @@ private struct SwipeableAccountPostingRow: View {
                     offset = 0
                 },
                 onRefund: {
-                    if let entry = posting.entry {
+                    if let entry = item.posting.entry {
                         if entry.kind == .expense {
                             showsRefund = true
                         } else {
@@ -879,7 +950,7 @@ private struct SwipeableAccountPostingRow: View {
                 }
             )
         } content: {
-            AccountPostingRow(posting: posting, balanceMinor: balanceMinor)
+            AccountPostingRow(item: item)
                 .frame(maxWidth: .infinity)
                 .background(Color.white)
                 .contentShape(Rectangle())
@@ -891,10 +962,10 @@ private struct SwipeableAccountPostingRow: View {
         }
         .clipped()
         .sheet(isPresented: $showsCopyEditor) {
-            if let entry = posting.entry { TransactionEditorView(template: entry) }
+            if let entry = item.posting.entry { TransactionEditorView(template: entry) }
         }
         .sheet(isPresented: $showsRefund) {
-            if let entry = posting.entry { RefundEditorSheet(entry: entry) {} }
+            if let entry = item.posting.entry { RefundEditorSheet(entry: entry) {} }
         }
         .confirmationDialog("确定删除这笔流水？", isPresented: $showsDeleteConfirmation, titleVisibility: .visible) {
             Button("删除", role: .destructive, action: deleteEntry)
@@ -925,7 +996,7 @@ private struct SwipeableAccountPostingRow: View {
     }
 
     private func deleteEntry() {
-        guard let entry = posting.entry else { return }
+        guard let entry = item.posting.entry else { return }
         do { try TransactionWriter.delete(entry, in: modelContext) }
         catch { errorMessage = error.localizedDescription }
     }
@@ -944,34 +1015,24 @@ private struct AccountPostingDestination: View {
 }
 
 private struct AccountPostingRow: View {
-    let posting: Posting
-    let balanceMinor: Int64
-
-    private var kind: EntryKind { EntryKind(rawValue: posting.entryKindRaw ?? "") ?? .expense }
-
-    private var transferRoute: String? {
-        guard kind == .transfer, let entry = posting.entry else { return nil }
-        let source = entry.postings.first(where: { $0.amountMinor < 0 })?.account?.name ?? "未知账户"
-        let destination = entry.postings.first(where: { $0.amountMinor > 0 })?.account?.name ?? "未知账户"
-        return "\(source) → \(destination)"
-    }
+    let item: AccountPostingItem
 
     var body: some View {
         HStack(alignment: .transactionSummaryCenter, spacing: 12) {
-            if let entry = posting.entry {
-                TransactionCategoryIconView(entry: entry)
-            } else {
-                TransactionKindIconView(kind: kind)
-            }
+            TransactionCategoryIconView(
+                categoryName: item.categoryName,
+                sourceIdentifier: item.sourceIdentifier,
+                kind: item.kind
+            )
             VStack(alignment: .leading, spacing: 3) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(posting.entryCategoryName?.isEmpty == false ? posting.entryCategoryName ?? "" : kind.title)
+                    Text(item.categoryName)
                         .font(.system(size: 16, weight: .semibold))
                     HStack(spacing: 4) {
-                        Text((posting.occurredAt ?? posting.createdAt).formatted(date: .omitted, time: .shortened))
+                        Text(item.timeText)
                             .fixedSize()
-                        if let note = posting.entry?.note, !note.isEmpty {
-                            Text("· \(note)")
+                        if !item.note.isEmpty {
+                            Text("· \(item.note)")
                                 .lineLimit(1)
                         }
                     }
@@ -979,26 +1040,23 @@ private struct AccountPostingRow: View {
                     .foregroundStyle(.secondary)
                 }
                 .alignmentGuide(.transactionSummaryCenter) { $0[VerticalAlignment.center] }
-                if let route = transferRoute {
+                if let route = item.transferRoute {
                     Text(route)
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                if let entry = posting.entry, entry.kind == .expense {
-                    let refundedMinor = TransactionMetadataStore.refundedMinor(for: entry.id)
-                    if refundedMinor > 0 {
-                        Text("已退款 \(MoneyValue.formatted(refundedMinor, currencyCode: posting.currencyCode))")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(AppTheme.expense)
-                    }
+                if item.refundedMinor > 0 {
+                    Text("已退款 \(MoneyValue.formatted(item.refundedMinor))")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(AppTheme.expense)
                 }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 3) {
-                Text("\(posting.amountMinor > 0 ? "+" : "")\(MoneyValue.formatted(posting.amountMinor, currencyCode: posting.currencyCode))")
+                Text(item.amountText)
                     .font(.system(size: 16, weight: .medium))
-                Text("余额：\(MoneyValue.formatted(balanceMinor, currencyCode: posting.currencyCode))")
+                Text(item.balanceText)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
