@@ -117,6 +117,7 @@ struct BookkeepingActionButton: View {
     let action: () -> Void
 
     private var tint: Color { isAI ? AppTheme.blue : AppTheme.transfer }
+    private var accent: Color { isAI ? AppTheme.blue : Color(hex: "D49000") }
 
     var body: some View {
         Button(action: action) {
@@ -126,30 +127,23 @@ struct BookkeepingActionButton: View {
                         Image(systemName: "doc.text")
                             .font(.system(size: 22, weight: .semibold))
                         Image(systemName: "sparkles")
-                            .font(.system(size: 12, weight: .bold))
-                            .padding(2)
-                            .background(tint.opacity(isTranslucent ? 0.75 : 1.0), in: Circle())
-                            .offset(x: 7, y: -5)
+                            .font(.system(size: 11, weight: .bold))
+                            .offset(x: 6, y: -4)
                     }
                 } else {
                     Image(systemName: "plus")
                         .font(.system(size: 22, weight: .bold))
                 }
             }
-            .foregroundStyle(.white)
-            .shadow(color: Color.black.opacity(isTranslucent ? 0.25 : 0), radius: 2, y: 1)
+            .foregroundStyle(isTranslucent ? accent : .white)
             .frame(width: 48, height: 48)
             .background {
                 if isTranslucent {
                     Circle()
-                        .fill(.ultraThinMaterial)
+                        .fill(tint.opacity(0.22))
                         .overlay(
                             Circle()
-                                .fill(tint.opacity(0.52))
-                        )
-                        .overlay(
-                            Circle()
-                                .strokeBorder(Color.white.opacity(0.4), lineWidth: 1)
+                                .strokeBorder(accent.opacity(0.85), lineWidth: 1.5)
                         )
                 } else {
                     Circle()
@@ -157,8 +151,8 @@ struct BookkeepingActionButton: View {
                 }
             }
             .shadow(
-                color: tint.opacity(isTranslucent ? 0.22 : 0.28),
-                radius: isTranslucent ? 6 : 8,
+                color: tint.opacity(isTranslucent ? 0.15 : 0.28),
+                radius: isTranslucent ? 5 : 8,
                 x: 0,
                 y: 3
             )
