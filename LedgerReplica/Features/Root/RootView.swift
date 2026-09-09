@@ -113,7 +113,7 @@ struct RootView: View {
 /// Shared by the ledger launchers and the account detail floating buttons.
 struct BookkeepingActionButton: View {
     var isAI = false
-    var isTranslucent = false
+    var isTranslucent = true
     let action: () -> Void
 
     private var tint: Color { isAI ? AppTheme.blue : AppTheme.transfer }
@@ -128,7 +128,7 @@ struct BookkeepingActionButton: View {
                         Image(systemName: "sparkles")
                             .font(.system(size: 12, weight: .bold))
                             .padding(2)
-                            .background(tint.opacity(isTranslucent ? 0.9 : 1.0), in: Circle())
+                            .background(tint.opacity(isTranslucent ? 0.75 : 1.0), in: Circle())
                             .offset(x: 7, y: -5)
                     }
                 } else {
@@ -137,6 +137,7 @@ struct BookkeepingActionButton: View {
                 }
             }
             .foregroundStyle(.white)
+            .shadow(color: Color.black.opacity(isTranslucent ? 0.25 : 0), radius: 2, y: 1)
             .frame(width: 48, height: 48)
             .background {
                 if isTranslucent {
@@ -144,11 +145,11 @@ struct BookkeepingActionButton: View {
                         .fill(.ultraThinMaterial)
                         .overlay(
                             Circle()
-                                .fill(tint.opacity(0.85))
+                                .fill(tint.opacity(0.52))
                         )
                         .overlay(
                             Circle()
-                                .strokeBorder(.white.opacity(0.28), lineWidth: 0.8)
+                                .strokeBorder(Color.white.opacity(0.4), lineWidth: 1)
                         )
                 } else {
                     Circle()
@@ -171,8 +172,7 @@ private struct AIAssistantLauncherButton: View {
     let action: () -> Void
 
     var body: some View {
-        BookkeepingActionButton(isAI: true, action: action)
-            .shadow(color: AppTheme.blue.opacity(0.28), radius: 10, y: 4)
+        BookkeepingActionButton(isAI: true, isTranslucent: true, action: action)
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.trailing, 26)
             .padding(.bottom, 129)
@@ -183,8 +183,7 @@ private struct TransactionLauncherButton: View {
     let action: () -> Void
 
     var body: some View {
-        BookkeepingActionButton(action: action)
-            .shadow(color: AppTheme.transfer.opacity(0.28), radius: 10, y: 4)
+        BookkeepingActionButton(isTranslucent: true, action: action)
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.trailing, 26)
             .padding(.bottom, 71)
