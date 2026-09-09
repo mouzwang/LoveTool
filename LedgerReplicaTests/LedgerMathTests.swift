@@ -99,4 +99,70 @@ final class LedgerMathTests: XCTestCase {
         XCTAssertEqual(MoneyValue.decimalString(1_235), "12.35")
         XCTAssertEqual(MoneyValue.decimalString(-5), "-0.05")
     }
+
+    func testArithmeticOperations() {
+        XCTAssertEqual(ArithmeticOperation.add.apply(Decimal(10), Decimal(5)), Decimal(15))
+        XCTAssertEqual(ArithmeticOperation.subtract.apply(Decimal(20), Decimal(5.5)), Decimal(14.5))
+        XCTAssertEqual(ArithmeticOperation.multiply.apply(Decimal(12.5), Decimal(2)), Decimal(25))
+        XCTAssertEqual(ArithmeticOperation.divide.apply(Decimal(100), Decimal(4)), Decimal(25))
+        XCTAssertNil(ArithmeticOperation.divide.apply(Decimal(100), Decimal(0)))
+    }
+
+    func testTransactionAmountInputArithmeticAndAutoResolve() {
+        let input = TransactionAmountInput(amount: "")
+
+        // 1. 测试加法：10 + 5 = 15
+        "10".forEach { input.handle(String($0)) }
+        input.handle("+")
+        XCTAssertEqual(input.formulaDisplay, "10 +")
+        "5".forEach { input.handle(String($0)) }
+        XCTAssertEqual(input.formulaDisplay, "10 + 5")
+        input.handle("=")
+        XCTAssertEqual(input.amount, "15")
+        XCTAssertEqual(input.resolvedAmountMinor(), 1_500)
+
+        // 2. 测试乘法与直接结算保存（不点等号直接 resolvedAmountMinor）
+        input.clearAll()
+        "12.5".forEach { input.handle(String($0)) }
+        input.handle("×")
+        "2".forEach { input.handle(String($0)) }
+        XCTAssertEqual(input.formulaDisplay, "12.5 × 2")
+        XCTAssertEqual(input.resolvedAmountMinor(), 2_500)
+        XCTAssertEqual(input.amount, "25")
+
+        // 3. 测试除法：100 ÷ 3 四舍五入保留两位小数
+        input.clearAll()
+        "100".forEach { input.handle(String($0)) }
+        input.handle("÷")
+        "3".forEach { input.handle(String($0)) }
+        input.handle("=")
+        XCTAssertEqual(input.amount, "33.33")
+        XCTAssertEqual(input.resolvedAmountMinor(), 3_333)
+
+        // 4. 测试运算符即时单键切换：输入 10，误点 +，再点 ×
+        input.clearAll()
+        "10".forEach { input.handle(String($0)) }
+        input.handle("+")
+        XCTAssertEqual(input.formulaDisplay, "10 +")
+        input.handle("×")
+        XCTAssertEqual(input.formulaDisplay, "10 ×")
+        "4".forEach { input.handle(String($0)) }
+        input.handle("=")
+        XCTAssertEqual(input.amount, "40")
+
+        // 5. 测试退格取消运算符
+        input.clearAll()
+        "88".forEach { input.handle(String($0)) }
+        input.handle("-")
+        XCTAssertEqual(input.formulaDisplay, "88 -")
+        input.handle("delete")
+        XCTAssertEqual(input.formulaDisplay, "")
+        XCTAssertEqual(input.amount, "88")
+
+        // 6. 测试一键清空 C
+        input.handle("C")
+        XCTAssertEqual(input.amount, "0")
+        XCTAssertEqual(input.formulaDisplay, "")
+    }
 }
+
