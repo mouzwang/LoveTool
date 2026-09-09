@@ -1,6 +1,13 @@
 import SwiftData
 import SwiftUI
 
+private struct LedgerHomeScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 struct LedgerHomeView: View {
     @Environment(RowSwipeController.self) private var swipeController
     @State private var month = Date()
@@ -8,18 +15,62 @@ struct LedgerHomeView: View {
     @State private var isSearchActive = false
     @State private var searchText = ""
     let onAdd: () -> Void
+    let onNavigationDepthChanged: (Bool) -> Void
+    var onScrollStateChanged: ((Bool) -> Void)? = nil
 
-    init(onAdd: @escaping () -> Void, onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in }) {
+    @State private var isScrolling = false
+    @State private var scrollTask: Task<Void, Never>? = nil
+    @State private var lastScrollOffset: CGFloat = 0
+
+    init(
+        onAdd: @escaping () -> Void,
+        onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in },
+        onScrollStateChanged: ((Bool) -> Void)? = nil
+    ) {
         self.onAdd = onAdd
         self.onNavigationDepthChanged = onNavigationDepthChanged
+        self.onScrollStateChanged = onScrollStateChanged
     }
 
-    let onNavigationDepthChanged: (Bool) -> Void
+    private func markScrolling() {
+        if !isScrolling {
+            isScrolling = true
+            onScrollStateChanged?(true)
+        }
+        scheduleRestore()
+    }
+
+    private func handleScroll(offset: CGFloat) {
+        guard abs(offset - lastScrollOffset) > 1 else { return }
+        lastScrollOffset = offset
+        markScrolling()
+    }
+
+    private func scheduleRestore() {
+        scrollTask?.cancel()
+        scrollTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            isScrolling = false
+            onScrollStateChanged?(false)
+        }
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    Color.clear
+                        .frame(height: 0)
+                        .background(
+                            GeometryReader { proxy in
+                                Color.clear.preference(
+                                    key: LedgerHomeScrollOffsetKey.self,
+                                    value: proxy.frame(in: .named("LedgerHomeScroll")).minY
+                                )
+                            }
+                        )
+
                     HStack {
                         Button(action: {}) {
                             Image(systemName: "arrow.left.arrow.right")
@@ -140,6 +191,19 @@ struct LedgerHomeView: View {
                 .padding(.top, 6)
                 .padding(.bottom, 110)
             }
+            .coordinateSpace(name: "LedgerHomeScroll")
+            .onPreferenceChange(LedgerHomeScrollOffsetKey.self) { offset in
+                handleScroll(offset: offset)
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 2)
+                    .onChanged { _ in
+                        markScrolling()
+                    }
+                    .onEnded { _ in
+                        scheduleRestore()
+                    }
+            )
             .background(AppTheme.canvas)
             .toolbar(.hidden, for: .navigationBar)
             .onChange(of: path) { _, newPath in

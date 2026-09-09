@@ -18,6 +18,7 @@ struct RootView: View {
     @State private var hidesBottomBar = false
     @State private var ledgerNavigated = false
     @State private var aiSession = AIAssistantSession()
+    @State private var isLedgerScrolling = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -26,7 +27,11 @@ struct RootView: View {
             // tab-container safe area even when its tab bar is hidden, and
             // that reservation leaks into pushed account details.
             ZStack {
-                LedgerHomeView(onAdd: {}, onNavigationDepthChanged: { ledgerNavigated = $0 })
+                LedgerHomeView(
+                    onAdd: {},
+                    onNavigationDepthChanged: { ledgerNavigated = $0 },
+                    onScrollStateChanged: { isLedgerScrolling = $0 }
+                )
                     .opacity(selectedTab == .ledger ? 1 : 0)
                     .allowsHitTesting(selectedTab == .ledger)
                     .accessibilityHidden(selectedTab != .ledger)
@@ -71,12 +76,18 @@ struct RootView: View {
                 TransactionLauncherButton {
                     composer.presentNew()
                 }
+                .opacity(isLedgerScrolling ? 0.15 : 1.0)
+                .scaleEffect(isLedgerScrolling ? 0.94 : 1.0)
+                .animation(.easeInOut(duration: 0.2), value: isLedgerScrolling)
             }
 
             if aiButtonVisible {
                 AIAssistantLauncherButton {
                     showsAIAssistant = true
                 }
+                .opacity(isLedgerScrolling ? 0.15 : 1.0)
+                .scaleEffect(isLedgerScrolling ? 0.94 : 1.0)
+                .animation(.easeInOut(duration: 0.2), value: isLedgerScrolling)
             }
 
             TransactionComposerHost()
