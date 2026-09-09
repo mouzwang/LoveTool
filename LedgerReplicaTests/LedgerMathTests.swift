@@ -111,27 +111,57 @@ final class LedgerMathTests: XCTestCase {
     func testTransactionAmountInputArithmeticAndAutoResolve() {
         let input = TransactionAmountInput(amount: "")
 
-        // 1. 测试加法：10 + 5 = 15
+        // 1. 测试加法：10 + 5 延迟求值，点击 = 后出结果 15
         "10".forEach { input.handle(String($0)) }
         input.handle("+")
         XCTAssertEqual(input.formulaDisplay, "10 +")
+        XCTAssertTrue(input.isCalculating)
         "5".forEach { input.handle(String($0)) }
         XCTAssertEqual(input.formulaDisplay, "10 + 5")
+        XCTAssertTrue(input.isCalculating)
+        // 尚未点击等号，直接保存时 resolvedAmountMinor 也会自动触发计算
         input.handle("=")
+        XCTAssertFalse(input.isCalculating)
         XCTAssertEqual(input.amount, "15")
+        XCTAssertEqual(input.formulaDisplay, "")
         XCTAssertEqual(input.resolvedAmountMinor(), 1_500)
 
-        // 2. 测试 × ÷ 组合按键：第 1 次点击是 ×
+        // 2. 测试多笔运算先不计算、点击 = 统一步骤计算，且乘除优先于加减：10 + 5 × 2 = 20
         input.clearAll()
-        "12.5".forEach { input.handle(String($0)) }
+        "10".forEach { input.handle(String($0)) }
+        input.handle("+")
+        "5".forEach { input.handle(String($0)) }
+        XCTAssertEqual(input.formulaDisplay, "10 + 5")
+        // 点击乘号，此时不会提前把 10+5 算成 15，而是完整保留公式 10 + 5 ×
         input.handle("× ÷")
-        XCTAssertEqual(input.formulaDisplay, "12.5 ×")
+        XCTAssertEqual(input.formulaDisplay, "10 + 5 ×")
         "2".forEach { input.handle(String($0)) }
-        XCTAssertEqual(input.formulaDisplay, "12.5 × 2")
-        XCTAssertEqual(input.resolvedAmountMinor(), 2_500)
-        XCTAssertEqual(input.amount, "25")
+        XCTAssertEqual(input.formulaDisplay, "10 + 5 × 2")
+        XCTAssertTrue(input.isCalculating)
+        input.handle("=")
+        XCTAssertFalse(input.isCalculating)
+        XCTAssertEqual(input.amount, "20")
+        XCTAssertEqual(input.formulaDisplay, "")
+        XCTAssertEqual(input.resolvedAmountMinor(), 2_000)
 
-        // 3. 测试 × ÷ 组合按键切换：连续点击两次切为除法 ÷，100 ÷ 3
+        // 3. 测试长表达式多操作符优先级：100 - 20 ÷ 4 + 3 × 5 = 110 (100 - 5 + 15 = 110)
+        input.clearAll()
+        "100".forEach { input.handle(String($0)) }
+        input.handle("-")
+        "20".forEach { input.handle(String($0)) }
+        input.handle("× ÷") // ×
+        input.handle("× ÷") // 切换为 ÷
+        "4".forEach { input.handle(String($0)) }
+        input.handle("+")
+        "3".forEach { input.handle(String($0)) }
+        input.handle("× ÷") // ×
+        "5".forEach { input.handle(String($0)) }
+        XCTAssertEqual(input.formulaDisplay, "100 - 20 ÷ 4 + 3 × 5")
+        input.handle("=")
+        XCTAssertEqual(input.amount, "110")
+        XCTAssertEqual(input.formulaDisplay, "")
+
+        // 4. 测试 × ÷ 连续点击切换：100 ÷ 3 = 33.33
         input.clearAll()
         "100".forEach { input.handle(String($0)) }
         input.handle("× ÷") // 第一次是 ×
@@ -143,7 +173,18 @@ final class LedgerMathTests: XCTestCase {
         XCTAssertEqual(input.amount, "33.33")
         XCTAssertEqual(input.resolvedAmountMinor(), 3_333)
 
-        // 4. 测试负数直接录入：初始状态直接点 -，再点 3 -> 录入 -3
+        // 5. 测试操作符连续输入直接替换：10 + 误按 -> 点击 - 自动替换为 10 -
+        input.clearAll()
+        "10".forEach { input.handle(String($0)) }
+        input.handle("+")
+        XCTAssertEqual(input.formulaDisplay, "10 +")
+        input.handle("-")
+        XCTAssertEqual(input.formulaDisplay, "10 -")
+        "4".forEach { input.handle(String($0)) }
+        input.handle("=")
+        XCTAssertEqual(input.amount, "6")
+
+        // 6. 测试负数直接录入：初始状态直接点 -，再点 3 -> 录入 -3
         input.clearAll()
         input.handle("-")
         XCTAssertEqual(input.amount, "-")
@@ -151,35 +192,48 @@ final class LedgerMathTests: XCTestCase {
         XCTAssertEqual(input.amount, "-3")
         XCTAssertEqual(input.resolvedAmountMinor(), -300)
 
-        // 5. 测试正负号翻转 toggleSign
-        input.toggleSign()
-        XCTAssertEqual(input.amount, "3")
-        XCTAssertEqual(input.resolvedAmountMinor(), 300)
-        input.toggleSign()
-        XCTAssertEqual(input.amount, "-3")
-        XCTAssertEqual(input.resolvedAmountMinor(), -300)
-
-        // 6. 测试负数运算结果保留：5 - 8 = -3
-        input.clearAll()
-        input.handle("5")
-        input.handle("-")
-        input.handle("8")
+        // 7. 测试负数参与运算：-10 + 3 = -7
+        input.handle("+")
+        XCTAssertEqual(input.formulaDisplay, "-3 +")
+        "5".forEach { input.handle(String($0)) }
         input.handle("=")
-        XCTAssertEqual(input.amount, "-3")
-        XCTAssertEqual(input.resolvedAmountMinor(), -300)
+        XCTAssertEqual(input.amount, "2")
+        XCTAssertEqual(input.resolvedAmountMinor(), 200)
 
-        // 7. 测试退格撤销与全量清空
+        // 8. 测试正负号翻转 toggleSign
         input.clearAll()
-        "88".forEach { input.handle(String($0)) }
-        input.handle("-")
-        XCTAssertEqual(input.formulaDisplay, "88 -")
-        input.handle("delete")
-        XCTAssertEqual(input.formulaDisplay, "")
-        XCTAssertEqual(input.amount, "88")
+        "5".forEach { input.handle(String($0)) }
+        input.toggleSign()
+        XCTAssertEqual(input.amount, "-5")
+        XCTAssertEqual(input.resolvedAmountMinor(), -500)
+        input.toggleSign()
+        XCTAssertEqual(input.amount, "5")
+        XCTAssertEqual(input.resolvedAmountMinor(), 500)
 
+        // 9. 测试算式中退格撤销（逐字符退格、撤销运算符并恢复上一数字）
+        input.clearAll()
+        "12".forEach { input.handle(String($0)) }
+        input.handle("+")
+        "34".forEach { input.handle(String($0)) }
+        XCTAssertEqual(input.formulaDisplay, "12 + 34")
+        input.handle("delete") // 删掉 '4'
+        XCTAssertEqual(input.formulaDisplay, "12 + 3")
+        XCTAssertEqual(input.amount, "3")
+        input.handle("delete") // 删掉 '3'
+        XCTAssertEqual(input.formulaDisplay, "12 +")
+        XCTAssertEqual(input.amount, "")
+        input.handle("delete") // 删掉 '+' 运算符，恢复 '12' 到 amount
+        XCTAssertEqual(input.formulaDisplay, "12")
+        XCTAssertEqual(input.amount, "12")
+        input.handle("delete") // 删掉 '2'
+        XCTAssertEqual(input.formulaDisplay, "1")
+        XCTAssertEqual(input.amount, "1")
+
+        // 10. 测试长按退格/全量清空
         input.clearAll()
         XCTAssertEqual(input.amount, "0")
         XCTAssertEqual(input.formulaDisplay, "")
+        XCTAssertFalse(input.isCalculating)
     }
 }
 

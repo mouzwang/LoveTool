@@ -845,6 +845,11 @@ struct TransactionEditorContent: View {
     }
 }
 
+enum ExpressionToken: Equatable {
+    case number(Decimal)
+    case op(ArithmeticOperation)
+}
+
 enum ArithmeticOperation: String, CaseIterable {
     case add = "+"
     case subtract = "-"
@@ -870,9 +875,19 @@ enum ArithmeticOperation: String, CaseIterable {
 final class TransactionAmountInput {
     var amount: String
     private(set) var formulaDisplay: String = ""
-    private(set) var pendingOperation: ArithmeticOperation? = nil
-    private var pendingOperand: Decimal? = nil
-    private var isTypingFreshOperand: Bool = false
+    private(set) var tokens: [ExpressionToken] = []
+
+    var isCalculating: Bool {
+        !tokens.isEmpty
+    }
+
+    var activePendingOperator: ArithmeticOperation? {
+        guard amount.isEmpty else { return nil }
+        if case .op(let op) = tokens.last {
+            return op
+        }
+        return nil
+    }
 
     private static let decimalFormatter: NumberFormatter = {
         let formatter = NumberFormatter()
@@ -897,7 +912,7 @@ final class TransactionAmountInput {
         case "delete":
             delete()
         case "+":
-            setOperation(.add)
+            pushOperator(.add)
         case "-":
             handleMinus()
         case "× ÷":
@@ -910,34 +925,31 @@ final class TransactionAmountInput {
     }
 
     func resolvedAmountMinor() -> Int64? {
-        if pendingOperation != nil {
+        if isCalculating {
             evaluate()
         }
         return MoneyValue.minorUnits(from: amount, allowsNegative: true)
     }
 
     func evaluate() {
-        guard let op = pendingOperation,
-              let lhs = pendingOperand,
-              let rhs = parseDecimal(amount) else {
-            return
+        var allTokens = tokens
+        if let current = parseDecimal(amount) {
+            allTokens.append(.number(current))
         }
 
-        if let result = op.apply(lhs, rhs) {
+        guard !allTokens.isEmpty else { return }
+
+        if let result = Self.evaluateTokens(allTokens) {
             let rounded = round2(result)
             amount = formatDecimal(rounded)
+            tokens = []
+            formulaDisplay = ""
         }
-        pendingOperation = nil
-        pendingOperand = nil
-        formulaDisplay = ""
-        isTypingFreshOperand = true
     }
 
     func clearOperation() {
-        pendingOperation = nil
-        pendingOperand = nil
+        tokens = []
         formulaDisplay = ""
-        isTypingFreshOperand = false
     }
 
     func clearAll() {
@@ -959,124 +971,179 @@ final class TransactionAmountInput {
         } else {
             amount = "-"
         }
-        updateFormulaDisplayForCurrentInput()
+        updateFormulaDisplay()
     }
 
     private func appendDigit(_ digit: String) {
-        if isTypingFreshOperand {
+        let parts = amount.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 1 || parts[1].count < 2 else { return }
+        if amount == "0" || amount.isEmpty {
             amount = digit
-            isTypingFreshOperand = false
-        } else {
-            let parts = amount.split(separator: ".", omittingEmptySubsequences: false)
-            guard parts.count == 1 || parts[1].count < 2 else { return }
-            if amount == "0" || amount.isEmpty {
-                amount = digit
-            } else if amount == "-0" || amount == "-" {
-                amount = "-" + digit
-            } else if amount.count < 12 {
-                amount.append(digit)
-            }
+        } else if amount == "-0" || amount == "-" {
+            amount = "-" + digit
+        } else if amount.count < 12 {
+            amount.append(digit)
         }
-        updateFormulaDisplayForCurrentInput()
+        updateFormulaDisplay()
     }
 
     private func appendDecimalPoint() {
-        if isTypingFreshOperand {
+        if amount.isEmpty || amount == "0" {
             amount = "0."
-            isTypingFreshOperand = false
-        } else {
-            if amount.isEmpty || amount == "0" {
-                amount = "0."
-            } else if amount == "-" {
-                amount = "-0."
-            } else if !amount.contains(".") {
-                amount.append(".")
-            }
+        } else if amount == "-" {
+            amount = "-0."
+        } else if !amount.contains(".") {
+            amount.append(".")
         }
-        updateFormulaDisplayForCurrentInput()
+        updateFormulaDisplay()
     }
 
     private func handleMinus() {
-        // 如果当前为空或 0，且无挂起运算，单按 - 直接开启负数录入
-        if (amount.isEmpty || amount == "0" || amount == "0.00") && pendingOperation == nil {
+        // 如果当前为空或 0，且无前置算式，单按 - 直接开启负数录入
+        if tokens.isEmpty && (amount.isEmpty || amount == "0" || amount == "0.00") {
             amount = "-"
             formulaDisplay = "-"
-            isTypingFreshOperand = false
             return
         }
-        setOperation(.subtract)
+        pushOperator(.subtract)
     }
 
     private func handleMultiplyDivide() {
-        if isTypingFreshOperand {
-            if pendingOperation == .multiply {
-                setOperation(.divide)
-            } else if pendingOperation == .divide {
-                setOperation(.multiply)
-            } else {
-                setOperation(.multiply)
+        if amount.isEmpty, case .op(let currentOp) = tokens.last {
+            if currentOp == .multiply {
+                tokens[tokens.count - 1] = .op(.divide)
+                updateFormulaDisplay()
+                return
+            } else if currentOp == .divide {
+                tokens[tokens.count - 1] = .op(.multiply)
+                updateFormulaDisplay()
+                return
             }
-        } else {
-            setOperation(.multiply)
+        }
+        pushOperator(.multiply)
+    }
+
+    private func pushOperator(_ op: ArithmeticOperation) {
+        if amount.isEmpty {
+            // 如果刚输入完上一个运算符，连续点击运算符则直接替换
+            if case .op = tokens.last {
+                tokens[tokens.count - 1] = .op(op)
+                updateFormulaDisplay()
+                return
+            }
+        }
+
+        if let current = parseDecimal(amount) {
+            tokens.append(.number(current))
+            tokens.append(.op(op))
+            amount = ""
+            updateFormulaDisplay()
         }
     }
 
     private func delete() {
-        if isTypingFreshOperand {
-            if let lhs = pendingOperand {
-                amount = formatDecimal(lhs)
-            }
-            clearOperation()
-            return
-        }
-
         if !amount.isEmpty {
             amount.removeLast()
             if amount.isEmpty || amount == "-" {
-                amount = "0"
+                amount = ""
             }
-        }
-        updateFormulaDisplayForCurrentInput()
-    }
-
-    private func setOperation(_ op: ArithmeticOperation) {
-        guard let current = parseDecimal(amount) else { return }
-
-        if isTypingFreshOperand {
-            pendingOperation = op
-            if let lhs = pendingOperand {
-                formulaDisplay = "\(formatDecimal(lhs)) \(op.rawValue)"
-            }
+            updateFormulaDisplay()
             return
         }
 
-        if let prevOp = pendingOperation, let lhs = pendingOperand {
-            if let result = prevOp.apply(lhs, current) {
-                let rounded = round2(result)
-                amount = formatDecimal(rounded)
-                pendingOperand = rounded
+        // 如果 amount 为空，撤销上一级 token
+        if !tokens.isEmpty {
+            let lastToken = tokens.removeLast()
+            switch lastToken {
+            case .op:
+                // 撤销了操作符，把前面的数字恢复到 amount 中进行继续编辑
+                if let previousToken = tokens.popLast() {
+                    switch previousToken {
+                    case .number(let d):
+                        amount = formatDecimal(d)
+                    case .op:
+                        break
+                    }
+                }
+            case .number(let d):
+                amount = formatDecimal(d)
             }
-        } else {
-            pendingOperand = current
+            updateFormulaDisplay()
         }
-
-        pendingOperation = op
-        if let lhs = pendingOperand {
-            formulaDisplay = "\(formatDecimal(lhs)) \(op.rawValue)"
-        }
-        isTypingFreshOperand = true
     }
 
-    private func updateFormulaDisplayForCurrentInput() {
-        guard let op = pendingOperation, let lhs = pendingOperand else {
-            if amount == "-" {
-                formulaDisplay = "-"
+    private func updateFormulaDisplay() {
+        var str = ""
+        for token in tokens {
+            switch token {
+            case .number(let d):
+                str += "\(formatDecimal(d)) "
+            case .op(let op):
+                str += "\(op.rawValue) "
+            }
+        }
+        if !amount.isEmpty {
+            str += amount
+        }
+        formulaDisplay = str.trimmingCharacters(in: .whitespaces)
+    }
+
+    static func evaluateTokens(_ tokens: [ExpressionToken]) -> Decimal? {
+        guard !tokens.isEmpty else { return nil }
+
+        var numbers: [Decimal] = []
+        var operators: [ArithmeticOperation] = []
+
+        for token in tokens {
+            switch token {
+            case .number(let d):
+                numbers.append(d)
+            case .op(let op):
+                operators.append(op)
+            }
+        }
+
+        guard !numbers.isEmpty else { return nil }
+
+        // 如果末尾有多余的操作符（未输入第二操作数），忽略多余操作符
+        if operators.count >= numbers.count {
+            operators = Array(operators.prefix(numbers.count - 1))
+        }
+
+        // 第一轮：乘除运算优先（从左向右）
+        var pass1Numbers: [Decimal] = [numbers[0]]
+        var pass1Operators: [ArithmeticOperation] = []
+
+        for i in 0..<operators.count {
+            let op = operators[i]
+            let nextNum = numbers[i + 1]
+
+            if op == .multiply || op == .divide {
+                guard let lastNum = pass1Numbers.popLast() else { return nil }
+                if let res = op.apply(lastNum, nextNum) {
+                    pass1Numbers.append(res)
+                } else {
+                    return nil // 除以 0 保护
+                }
             } else {
-                formulaDisplay = ""
+                pass1Operators.append(op)
+                pass1Numbers.append(nextNum)
             }
-            return
         }
-        formulaDisplay = "\(formatDecimal(lhs)) \(op.rawValue) \(amount)"
+
+        // 第二轮：加减运算（从左向右）
+        guard !pass1Numbers.isEmpty else { return nil }
+        var result = pass1Numbers[0]
+
+        for i in 0..<pass1Operators.count {
+            let op = pass1Operators[i]
+            let nextNum = pass1Numbers[i + 1]
+            if let res = op.apply(result, nextNum) {
+                result = res
+            }
+        }
+
+        return result
     }
 
     private func parseDecimal(_ str: String) -> Decimal? {
@@ -1210,7 +1277,7 @@ private struct TransactionNumberKeyboard: View {
         ["1", "2", "3", "+"],
         ["4", "5", "6", "-"],
         ["7", "8", "9", "× ÷"],
-        [".", "0", "delete", "完成"]
+        [".", "0", "delete", "action"]
     ]
 
     var body: some View {
@@ -1230,23 +1297,24 @@ private struct TransactionNumberKeyboard: View {
 
     @ViewBuilder
     private func keyButton(key: String) -> some View {
-        let isComplete = key == "完成"
+        let isActionKey = key == "action"
         let isMultiplyDivide = key == "× ÷"
         let isPlus = key == "+"
         let isMinus = key == "-"
         let isOperator = isPlus || isMinus || isMultiplyDivide
 
-        let isActive = (isPlus && input.pendingOperation == .add) ||
-                       (isMinus && input.pendingOperation == .subtract) ||
-                       (isMultiplyDivide && (input.pendingOperation == .multiply || input.pendingOperation == .divide))
+        let activeOp = input.activePendingOperator
+        let isActive = (isPlus && activeOp == .add) ||
+                       (isMinus && activeOp == .subtract) ||
+                       (isMultiplyDivide && (activeOp == .multiply || activeOp == .divide))
 
         Button {
             handleTap(key)
         } label: {
             Group {
-                if isComplete {
-                    Text("完成")
-                        .font(.system(size: 22, weight: .bold))
+                if isActionKey {
+                    Text(input.isCalculating ? "=" : "完成")
+                        .font(.system(size: input.isCalculating ? 28 : 22, weight: .bold))
                         .foregroundStyle(.white)
                 } else if key == "delete" {
                     Image(systemName: "delete.left.fill")
@@ -1255,11 +1323,11 @@ private struct TransactionNumberKeyboard: View {
                 } else if isMultiplyDivide {
                     HStack(spacing: 4) {
                         Text("×")
-                            .font(.system(size: 22, weight: input.pendingOperation == .multiply ? .bold : .medium))
-                            .foregroundStyle(input.pendingOperation == .multiply ? accent : Color(hex: "35404B"))
+                            .font(.system(size: 22, weight: activeOp == .multiply ? .bold : .medium))
+                            .foregroundStyle(activeOp == .multiply ? accent : Color(hex: "35404B"))
                         Text("÷")
-                            .font(.system(size: 22, weight: input.pendingOperation == .divide ? .bold : .medium))
-                            .foregroundStyle(input.pendingOperation == .divide ? accent : Color(hex: "35404B"))
+                            .font(.system(size: 22, weight: activeOp == .divide ? .bold : .medium))
+                            .foregroundStyle(activeOp == .divide ? accent : Color(hex: "35404B"))
                     }
                 } else {
                     Text(key)
@@ -1270,8 +1338,8 @@ private struct TransactionNumberKeyboard: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isComplete ? accent : (isActive ? accent.opacity(0.12) : .white))
-                    .shadow(color: isComplete ? Color.clear : Color.black.opacity(0.04), radius: 1, x: 0, y: 1)
+                    .fill(isActionKey ? accent : (isActive ? accent.opacity(0.12) : .white))
+                    .shadow(color: isActionKey ? Color.clear : Color.black.opacity(0.04), radius: 1, x: 0, y: 1)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -1296,8 +1364,12 @@ private struct TransactionNumberKeyboard: View {
     }
 
     private func handleTap(_ key: String) {
-        if key == "完成" {
-            onComplete()
+        if key == "action" {
+            if input.isCalculating {
+                input.evaluate()
+            } else {
+                onComplete()
+            }
         } else {
             input.handle(key)
         }
@@ -1305,9 +1377,12 @@ private struct TransactionNumberKeyboard: View {
 
     private func accessibilityId(for key: String) -> String {
         switch key {
-        case "完成": return "save-transaction-button"
-        case "× ÷": return "transaction-key-×÷"
-        default: return "transaction-key-\(key)"
+        case "action":
+            return input.isCalculating ? "transaction-key-equals" : "save-transaction-button"
+        case "× ÷":
+            return "transaction-key-×÷"
+        default:
+            return "transaction-key-\(key)"
         }
     }
 }
