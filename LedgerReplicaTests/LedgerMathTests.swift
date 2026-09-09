@@ -121,36 +121,54 @@ final class LedgerMathTests: XCTestCase {
         XCTAssertEqual(input.amount, "15")
         XCTAssertEqual(input.resolvedAmountMinor(), 1_500)
 
-        // 2. 测试乘法与直接结算保存（不点等号直接 resolvedAmountMinor）
+        // 2. 测试 × ÷ 组合按键：第 1 次点击是 ×
         input.clearAll()
         "12.5".forEach { input.handle(String($0)) }
-        input.handle("×")
+        input.handle("× ÷")
+        XCTAssertEqual(input.formulaDisplay, "12.5 ×")
         "2".forEach { input.handle(String($0)) }
         XCTAssertEqual(input.formulaDisplay, "12.5 × 2")
         XCTAssertEqual(input.resolvedAmountMinor(), 2_500)
         XCTAssertEqual(input.amount, "25")
 
-        // 3. 测试除法：100 ÷ 3 四舍五入保留两位小数
+        // 3. 测试 × ÷ 组合按键切换：连续点击两次切为除法 ÷，100 ÷ 3
         input.clearAll()
         "100".forEach { input.handle(String($0)) }
-        input.handle("÷")
+        input.handle("× ÷") // 第一次是 ×
+        XCTAssertEqual(input.formulaDisplay, "100 ×")
+        input.handle("× ÷") // 连续点第二次切为 ÷
+        XCTAssertEqual(input.formulaDisplay, "100 ÷")
         "3".forEach { input.handle(String($0)) }
         input.handle("=")
         XCTAssertEqual(input.amount, "33.33")
         XCTAssertEqual(input.resolvedAmountMinor(), 3_333)
 
-        // 4. 测试运算符即时单键切换：输入 10，误点 +，再点 ×
+        // 4. 测试负数直接录入：初始状态直接点 -，再点 3 -> 录入 -3
         input.clearAll()
-        "10".forEach { input.handle(String($0)) }
-        input.handle("+")
-        XCTAssertEqual(input.formulaDisplay, "10 +")
-        input.handle("×")
-        XCTAssertEqual(input.formulaDisplay, "10 ×")
-        "4".forEach { input.handle(String($0)) }
-        input.handle("=")
-        XCTAssertEqual(input.amount, "40")
+        input.handle("-")
+        XCTAssertEqual(input.amount, "-")
+        input.handle("3")
+        XCTAssertEqual(input.amount, "-3")
+        XCTAssertEqual(input.resolvedAmountMinor(), -300)
 
-        // 5. 测试退格取消运算符
+        // 5. 测试正负号翻转 toggleSign
+        input.toggleSign()
+        XCTAssertEqual(input.amount, "3")
+        XCTAssertEqual(input.resolvedAmountMinor(), 300)
+        input.toggleSign()
+        XCTAssertEqual(input.amount, "-3")
+        XCTAssertEqual(input.resolvedAmountMinor(), -300)
+
+        // 6. 测试负数运算结果保留：5 - 8 = -3
+        input.clearAll()
+        input.handle("5")
+        input.handle("-")
+        input.handle("8")
+        input.handle("=")
+        XCTAssertEqual(input.amount, "-3")
+        XCTAssertEqual(input.resolvedAmountMinor(), -300)
+
+        // 7. 测试退格撤销与全量清空
         input.clearAll()
         "88".forEach { input.handle(String($0)) }
         input.handle("-")
@@ -159,8 +177,7 @@ final class LedgerMathTests: XCTestCase {
         XCTAssertEqual(input.formulaDisplay, "")
         XCTAssertEqual(input.amount, "88")
 
-        // 6. 测试一键清空 C
-        input.handle("C")
+        input.clearAll()
         XCTAssertEqual(input.amount, "0")
         XCTAssertEqual(input.formulaDisplay, "")
     }

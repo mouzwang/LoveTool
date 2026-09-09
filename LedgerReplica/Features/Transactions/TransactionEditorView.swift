@@ -773,16 +773,18 @@ struct TransactionEditorContent: View {
         guard !isSaving else { return }
         isSaving = true
         defer { isSaving = false }
-        guard let minorUnits = amountInput.resolvedAmountMinor(), minorUnits > 0 else {
-            validationMessage = "请输入大于 0 的金额"
+        guard let minorUnits = amountInput.resolvedAmountMinor(), minorUnits != 0 else {
+            validationMessage = "请输入非 0 的金额"
             return
         }
         let discountMinor = kind == .transfer ? 0 : max(0, metadata.discountMinor ?? 0)
-        guard discountMinor <= minorUnits else {
-            validationMessage = "优惠金额不能大于原价"
-            return
+        if minorUnits > 0 {
+            guard discountMinor <= minorUnits else {
+                validationMessage = "优惠金额不能大于原价"
+                return
+            }
         }
-        let paidMinor = minorUnits - discountMinor
+        let paidMinor = minorUnits >= 0 ? (minorUnits - discountMinor) : minorUnits
         guard let sourceSnapshot = selectableAccounts.first(where: { $0.id == accountID }),
               let source = liveAccount(id: sourceSnapshot.id) else {
             validationMessage = kind == .transfer ? "请选择转出账户" : "请选择账户"
@@ -894,16 +896,12 @@ final class TransactionAmountInput {
             appendDecimalPoint()
         case "delete":
             delete()
-        case "C":
-            clearAll()
         case "+":
             setOperation(.add)
         case "-":
-            setOperation(.subtract)
-        case "×":
-            setOperation(.multiply)
-        case "÷":
-            setOperation(.divide)
+            handleMinus()
+        case "× ÷":
+            handleMultiplyDivide()
         case "=":
             evaluate()
         default:
@@ -915,7 +913,7 @@ final class TransactionAmountInput {
         if pendingOperation != nil {
             evaluate()
         }
-        return MoneyValue.minorUnits(from: amount)
+        return MoneyValue.minorUnits(from: amount, allowsNegative: true)
     }
 
     func evaluate() {
@@ -926,8 +924,7 @@ final class TransactionAmountInput {
         }
 
         if let result = op.apply(lhs, rhs) {
-            let clamped = max(Decimal.zero, result)
-            let rounded = round2(clamped)
+            let rounded = round2(result)
             amount = formatDecimal(rounded)
         }
         pendingOperation = nil
@@ -953,6 +950,18 @@ final class TransactionAmountInput {
         clearOperation()
     }
 
+    func toggleSign() {
+        if amount.hasPrefix("-") {
+            amount.removeFirst()
+            if amount.isEmpty { amount = "0" }
+        } else if !amount.isEmpty && amount != "0" {
+            amount = "-" + amount
+        } else {
+            amount = "-"
+        }
+        updateFormulaDisplayForCurrentInput()
+    }
+
     private func appendDigit(_ digit: String) {
         if isTypingFreshOperand {
             amount = digit
@@ -962,6 +971,8 @@ final class TransactionAmountInput {
             guard parts.count == 1 || parts[1].count < 2 else { return }
             if amount == "0" || amount.isEmpty {
                 amount = digit
+            } else if amount == "-0" || amount == "-" {
+                amount = "-" + digit
             } else if amount.count < 12 {
                 amount.append(digit)
             }
@@ -974,14 +985,40 @@ final class TransactionAmountInput {
             amount = "0."
             isTypingFreshOperand = false
         } else {
-            if amount.isEmpty {
-                amount = "0"
-            }
-            if !amount.contains(".") {
+            if amount.isEmpty || amount == "0" {
+                amount = "0."
+            } else if amount == "-" {
+                amount = "-0."
+            } else if !amount.contains(".") {
                 amount.append(".")
             }
         }
         updateFormulaDisplayForCurrentInput()
+    }
+
+    private func handleMinus() {
+        // 如果当前为空或 0，且无挂起运算，单按 - 直接开启负数录入
+        if (amount.isEmpty || amount == "0" || amount == "0.00") && pendingOperation == nil {
+            amount = "-"
+            formulaDisplay = "-"
+            isTypingFreshOperand = false
+            return
+        }
+        setOperation(.subtract)
+    }
+
+    private func handleMultiplyDivide() {
+        if isTypingFreshOperand {
+            if pendingOperation == .multiply {
+                setOperation(.divide)
+            } else if pendingOperation == .divide {
+                setOperation(.multiply)
+            } else {
+                setOperation(.multiply)
+            }
+        } else {
+            setOperation(.multiply)
+        }
     }
 
     private func delete() {
@@ -995,7 +1032,7 @@ final class TransactionAmountInput {
 
         if !amount.isEmpty {
             amount.removeLast()
-            if amount.isEmpty {
+            if amount.isEmpty || amount == "-" {
                 amount = "0"
             }
         }
@@ -1015,8 +1052,7 @@ final class TransactionAmountInput {
 
         if let prevOp = pendingOperation, let lhs = pendingOperand {
             if let result = prevOp.apply(lhs, current) {
-                let clamped = max(Decimal.zero, result)
-                let rounded = round2(clamped)
+                let rounded = round2(result)
                 amount = formatDecimal(rounded)
                 pendingOperand = rounded
             }
@@ -1033,7 +1069,11 @@ final class TransactionAmountInput {
 
     private func updateFormulaDisplayForCurrentInput() {
         guard let op = pendingOperation, let lhs = pendingOperand else {
-            formulaDisplay = ""
+            if amount == "-" {
+                formulaDisplay = "-"
+            } else {
+                formulaDisplay = ""
+            }
             return
         }
         formulaDisplay = "\(formatDecimal(lhs)) \(op.rawValue) \(amount)"
@@ -1041,7 +1081,7 @@ final class TransactionAmountInput {
 
     private func parseDecimal(_ str: String) -> Decimal? {
         let cleaned = str.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: "")
-        guard !cleaned.isEmpty else { return nil }
+        guard !cleaned.isEmpty, cleaned != "-" else { return nil }
         return Decimal(string: cleaned, locale: Locale(identifier: "en_US_POSIX"))
     }
 
@@ -1166,50 +1206,20 @@ private struct TransactionNumberKeyboard: View {
     let isSaving: Bool
     let onComplete: () -> Void
 
-    private let gridRows = [
+    private let rows = [
         ["1", "2", "3", "+"],
         ["4", "5", "6", "-"],
-        ["7", "8", "9", "×"],
-        ["C", "0", ".", "÷"]
+        ["7", "8", "9", "× ÷"],
+        [".", "0", "delete", "完成"]
     ]
 
     var body: some View {
-        GeometryReader { proxy in
-            let totalWidth = proxy.size.width
-            let totalHeight = proxy.size.height
-            let gap: CGFloat = 5
-            let colWidth = max(0, (totalWidth - gap * 4) / 5)
-            let rowHeight = max(0, (totalHeight - gap * 3) / 4)
-            let actionHeight = rowHeight * 2 + gap
-
-            HStack(spacing: gap) {
-                // 左侧 4 列：数字区与四则运算符（均为独立按键，单次点击）
-                VStack(spacing: gap) {
-                    ForEach(gridRows, id: \.self) { row in
-                        HStack(spacing: gap) {
-                            ForEach(row, id: \.self) { key in
-                                keypadButton(key: key, width: colWidth, height: rowHeight)
-                            }
-                        }
+        VStack(spacing: 5) {
+            ForEach(rows, id: \.self) { row in
+                HStack(spacing: 5) {
+                    ForEach(row, id: \.self) { key in
+                        keyButton(key: key)
                     }
-                }
-
-                // 右侧第 5 列：退格、等号、大号「完成」按键
-                VStack(spacing: gap) {
-                    keypadButton(key: "delete", width: colWidth, height: rowHeight)
-
-                    keypadButton(key: "=", width: colWidth, height: rowHeight)
-
-                    Button(action: onComplete) {
-                        Text("完成")
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: colWidth, height: actionHeight)
-                            .background(accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-                    .buttonStyle(.tactile)
-                    .disabled(isSaving)
-                    .accessibilityIdentifier("save-transaction-button")
                 }
             }
         }
@@ -1219,39 +1229,86 @@ private struct TransactionNumberKeyboard: View {
     }
 
     @ViewBuilder
-    private func keypadButton(key: String, width: CGFloat, height: CGFloat) -> some View {
-        let isOperator = ["+", "-", "×", "÷"].contains(key)
-        let isSpecial = isOperator || key == "C" || key == "=" || key == "delete"
-        let isActiveOperator = isOperator && input.pendingOperation?.rawValue == key
+    private func keyButton(key: String) -> some View {
+        let isComplete = key == "完成"
+        let isMultiplyDivide = key == "× ÷"
+        let isPlus = key == "+"
+        let isMinus = key == "-"
+        let isOperator = isPlus || isMinus || isMultiplyDivide
+
+        let isActive = (isPlus && input.pendingOperation == .add) ||
+                       (isMinus && input.pendingOperation == .subtract) ||
+                       (isMultiplyDivide && (input.pendingOperation == .multiply || input.pendingOperation == .divide))
 
         Button {
-            input.handle(key)
+            handleTap(key)
         } label: {
             Group {
-                if key == "delete" {
+                if isComplete {
+                    Text("完成")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(.white)
+                } else if key == "delete" {
                     Image(systemName: "delete.left.fill")
-                        .font(.system(size: 20))
+                        .font(.system(size: 21))
+                        .foregroundStyle(Color(hex: "35404B"))
+                } else if isMultiplyDivide {
+                    HStack(spacing: 4) {
+                        Text("×")
+                            .font(.system(size: 22, weight: input.pendingOperation == .multiply ? .bold : .medium))
+                            .foregroundStyle(input.pendingOperation == .multiply ? accent : Color(hex: "35404B"))
+                        Text("÷")
+                            .font(.system(size: 22, weight: input.pendingOperation == .divide ? .bold : .medium))
+                            .foregroundStyle(input.pendingOperation == .divide ? accent : Color(hex: "35404B"))
+                    }
                 } else {
                     Text(key)
-                        .font(.system(size: isSpecial ? 21 : 23, weight: isOperator ? .semibold : .regular))
+                        .font(.system(size: 24, weight: isOperator ? .semibold : .regular))
+                        .foregroundStyle(isActive ? accent : Color(hex: "35404B"))
                 }
             }
-            .foregroundStyle(isActiveOperator ? accent : Color(hex: "35404B"))
-            .frame(width: width, height: height)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
-                isActiveOperator
-                    ? accent.opacity(0.12)
-                    : (isSpecial ? Color(hex: "F4F5F7") : .white),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isComplete ? accent : (isActive ? accent.opacity(0.12) : .white))
+                    .shadow(color: isComplete ? Color.clear : Color.black.opacity(0.04), radius: 1, x: 0, y: 1)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(isActiveOperator ? accent : Color.clear, lineWidth: 1.5)
+                    .stroke(isActive ? accent : Color(hex: "E5E7EB"), lineWidth: isActive ? 1.5 : 0.8)
             )
         }
         .buttonStyle(.tactile)
         .disabled(isSaving)
-        .accessibilityIdentifier("transaction-key-\(key)")
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.4)
+                .onEnded { _ in
+                    if key == "delete" {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        input.clearAll()
+                    } else if key == "-" {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        input.toggleSign()
+                    }
+                }
+        )
+        .accessibilityIdentifier(accessibilityId(for: key))
+    }
+
+    private func handleTap(_ key: String) {
+        if key == "完成" {
+            onComplete()
+        } else {
+            input.handle(key)
+        }
+    }
+
+    private func accessibilityId(for key: String) -> String {
+        switch key {
+        case "完成": return "save-transaction-button"
+        case "× ÷": return "transaction-key-×÷"
+        default: return "transaction-key-\(key)"
+        }
     }
 }
 
