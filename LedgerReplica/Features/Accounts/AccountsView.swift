@@ -263,6 +263,8 @@ private struct AccountDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showsArchiveConfirmation = false
     @State private var showsEditor = false
+    @State private var showsBalanceAdjustment = false
+    @State private var showsBalanceInfoBanner = true
     @State private var saveError: String?
     @State private var postingLimit = 300
     @State private var showsPostings = false
@@ -277,42 +279,72 @@ private struct AccountDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                accountCard
+        ZStack(alignment: .bottomTrailing) {
+            ScrollView {
+                VStack(spacing: 16) {
+                    accountCard
 
-                HStack(spacing: 7) {
-                    Image(systemName: "info.circle.fill")
-                    Text("关于金额调整")
-                    Spacer()
-                    Image(systemName: "xmark")
+                    if showsBalanceInfoBanner {
+                        HStack(spacing: 7) {
+                            Image(systemName: "info.circle.fill")
+                            Text("关于金额调整")
+                            Spacer()
+                            Button {
+                                showsBalanceInfoBanner = false
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .padding(4)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color(hex: "B0B1B3"))
+                        .padding(.horizontal, 6)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            showsBalanceAdjustment = true
+                        }
+                    }
+
+                    if showsPostings {
+                        AccountPostingsSection(
+                            accountID: account.id,
+                            currentBalanceMinor: account.currentBalanceMinor ?? account.openingBalanceMinor,
+                            currencyCode: account.currencyCode,
+                            limit: postingLimit,
+                            onLoadMore: { postingLimit += 300 }
+                        )
+                    } else {
+                        AccountPostingsPlaceholder()
+                    }
                 }
-                .font(.system(size: 13))
-                .foregroundStyle(Color(hex: "B0B1B3"))
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 96)
+            }
+            .background(AppTheme.canvas)
 
-                if showsPostings {
-                    AccountPostingsSection(
-                        accountID: account.id,
-                        currentBalanceMinor: account.currentBalanceMinor ?? account.openingBalanceMinor,
-                        currencyCode: account.currencyCode,
-                        limit: postingLimit,
-                        onLoadMore: { postingLimit += 300 }
-                    )
-                } else {
-                    AccountPostingsPlaceholder()
+            // Floating action buttons (semi-translucent frosted glass)
+            VStack(spacing: 12) {
+                BookkeepingActionButton(isAI: true, isTranslucent: true) {
+                    showsAIAssistant = true
+                }
+                BookkeepingActionButton(isTranslucent: true) {
+                    composer.presentNew(accountID: account.id)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 28)
+            .padding(.trailing, 22)
+            .padding(.bottom, 26)
         }
-        .background(AppTheme.canvas)
         .task {
             await Task.yield()
             showsPostings = true
         }
         .navigationTitle("账户详情")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showsBalanceAdjustment) {
+            AccountBalanceAdjustSheet(account: account)
+        }
         .sheet(isPresented: $showsAIAssistant) {
             AIAssistantView(session: aiSession, defaultAccountName: account.name)
         }
@@ -354,7 +386,7 @@ private struct AccountDetailView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("账户余额 (\(account.currencyCode))")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Color(hex: "A1A2A5"))
@@ -364,15 +396,20 @@ private struct AccountDetailView: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                    Image(systemName: "pencil.line")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Color(hex: "B0B2B4"))
-                    Spacer(minLength: 4)
-                    HStack(spacing: 10) {
-                        BookkeepingActionButton { composer.presentNew(accountID: account.id) }
-                        BookkeepingActionButton(isAI: true) { showsAIAssistant = true }
+
+                    Button {
+                        showsBalanceAdjustment = true
+                    } label: {
+                        Image(systemName: "pencil.line")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Color(hex: "909296"))
+                            .padding(6)
+                            .background(Color(hex: "F2F3F5"), in: Circle())
                     }
-                    .fixedSize()
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("调整账户余额")
+
+                    Spacer(minLength: 4)
                 }
             }
         }
@@ -388,6 +425,215 @@ private struct AccountDetailView: View {
             dismiss()
         } catch {
             saveError = error.localizedDescription
+        }
+    }
+}
+
+private struct AccountBalanceAdjustSheet: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+    let account: Account
+
+    @State private var balanceText: String
+    @State private var isNegative: Bool = false
+    @State private var createAdjustmentEntry: Bool = true
+    @State private var adjustNote: String = "余额调整"
+    @State private var errorMessage: String?
+    @FocusState private var isFieldFocused: Bool
+
+    init(account: Account) {
+        self.account = account
+        let current = account.currentBalanceMinor ?? account.openingBalanceMinor
+        _isNegative = State(initialValue: current < 0)
+        let absVal = current.magnitude
+        let initialString = "\(absVal / 100).\(String(format: "%02llu", absVal % 100))"
+        _balanceText = State(initialValue: initialString)
+    }
+
+    private var currentBalanceMinor: Int64 {
+        account.currentBalanceMinor ?? account.openingBalanceMinor
+    }
+
+    private var newBalanceMinor: Int64? {
+        guard let absUnits = MoneyValue.minorUnits(from: balanceText, allowsNegative: false) else { return nil }
+        return isNegative ? -absUnits : absUnits
+    }
+
+    private var differenceMinor: Int64? {
+        guard let newBal = newBalanceMinor else { return nil }
+        return newBal - currentBalanceMinor
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    // Account Info Card
+                    HStack(spacing: 14) {
+                        LedgerAccountIconView(account: account, size: 48)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(account.name)
+                                .font(.system(size: 17, weight: .bold))
+                            Text("当前记录余额：\(MoneyValue.formatted(currentBalanceMinor, currencyCode: account.currencyCode))")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(16)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                    // Input Card
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("调整后实际余额")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.secondary)
+
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Button {
+                                isNegative.toggle()
+                            } label: {
+                                Text(isNegative ? "- ¥" : "¥")
+                                    .font(.system(size: 26, weight: .bold))
+                                    .foregroundStyle(isNegative ? AppTheme.expense : Color(hex: "1F2024"))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color(hex: "F2F3F5"), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+
+                            TextField("0.00", text: $balanceText)
+                                .font(.custom("DINAlternate-Bold", size: 34, relativeTo: .largeTitle))
+                                .monospacedDigit()
+                                .keyboardType(.decimalPad)
+                                .focused($isFieldFocused)
+
+                            if !balanceText.isEmpty {
+                                Button {
+                                    balanceText = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(Color(hex: "C4C5C8"))
+                                        .font(.system(size: 18))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        Divider()
+
+                        // Difference preview
+                        if let diff = differenceMinor {
+                            HStack(spacing: 6) {
+                                Image(systemName: diff == 0 ? "checkmark.circle.fill" : (diff > 0 ? "arrow.up.circle.fill" : "arrow.down.circle.fill"))
+                                if diff == 0 {
+                                    Text("差额：¥0.00（余额无变动）")
+                                } else {
+                                    let sign = diff > 0 ? "+" : ""
+                                    Text("差额：\(sign)\(MoneyValue.formatted(diff, currencyCode: account.currencyCode))")
+                                }
+                                Spacer()
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(diff == 0 ? Color.secondary : (diff > 0 ? AppTheme.income : AppTheme.expense))
+                        } else {
+                            Text("请输入有效金额")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.red)
+                        }
+                    }
+                    .padding(18)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                    // Options Card
+                    VStack(alignment: .leading, spacing: 14) {
+                        Toggle("生成平账流水记录", isOn: $createAdjustmentEntry)
+                            .font(.system(size: 15, weight: .semibold))
+
+                        if createAdjustmentEntry {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("流水备注")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.secondary)
+                                TextField("余额调整", text: $adjustNote)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(Color(hex: "F7F8F9"), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                        }
+
+                        Text(createAdjustmentEntry
+                             ? "开启后将在历史明细中生成一笔“调整”流水记录，方便对账与追溯。"
+                             : "关闭后将直接对齐账户期初金额，流水列表中不会多出记录。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(hex: "9A9B9E"))
+                            .lineSpacing(2)
+                    }
+                    .padding(18)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .padding(16)
+            }
+            .background(AppTheme.canvas)
+            .navigationTitle("调整账户余额")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成", action: saveAdjustment)
+                        .fontWeight(.semibold)
+                        .disabled(newBalanceMinor == nil)
+                }
+            }
+            .alert("调整失败", isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(errorMessage ?? "")
+            }
+            .onAppear {
+                isFieldFocused = true
+            }
+        }
+    }
+
+    private func saveAdjustment() {
+        guard let newBal = newBalanceMinor else { return }
+        let diff = newBal - currentBalanceMinor
+
+        do {
+            if createAdjustmentEntry && diff != 0 {
+                let noteText = adjustNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                let draft = TransactionDraft(
+                    kind: .adjustment,
+                    amountMinor: diff,
+                    categoryName: "余额调整",
+                    categorySourceIdentifier: nil,
+                    note: noteText.isEmpty ? "余额调整" : noteText,
+                    occurredAt: .now,
+                    sourceAccount: account,
+                    destinationAccount: nil,
+                    ledger: account.ledger
+                )
+                _ = try TransactionWriter.save(draft: draft, in: modelContext)
+            } else {
+                let sum = account.postings
+                    .filter { $0.entry?.status == .confirmed }
+                    .reduce(into: Int64.zero) { $0 += $1.amountMinor }
+                account.openingBalanceMinor = newBal - sum
+                account.currentBalanceMinor = newBal
+                account.updatedAt = .now
+                try ChangeJournal.recordAccount(account, op: .upsert, in: modelContext)
+                try modelContext.save()
+                Task { await GlobalSearchEngine.shared.invalidate() }
+            }
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 }
@@ -812,6 +1058,10 @@ private struct AccountPostingsSection: View {
             updateSections()
         }
         .onChange(of: postings.count) { _, _ in
+            isPrefetching = false
+            updateSections()
+        }
+        .onChange(of: currentBalanceMinor) { _, _ in
             isPrefetching = false
             updateSections()
         }

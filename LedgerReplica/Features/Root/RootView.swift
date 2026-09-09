@@ -110,9 +110,10 @@ struct RootView: View {
     }
 }
 
-/// Shared by the ledger launchers and the account balance card.
+/// Shared by the ledger launchers and the account detail floating buttons.
 struct BookkeepingActionButton: View {
     var isAI = false
+    var isTranslucent = false
     let action: () -> Void
 
     private var tint: Color { isAI ? AppTheme.blue : AppTheme.transfer }
@@ -127,7 +128,7 @@ struct BookkeepingActionButton: View {
                         Image(systemName: "sparkles")
                             .font(.system(size: 12, weight: .bold))
                             .padding(2)
-                            .background(tint, in: Circle())
+                            .background(tint.opacity(isTranslucent ? 0.9 : 1.0), in: Circle())
                             .offset(x: 7, y: -5)
                     }
                 } else {
@@ -136,8 +137,30 @@ struct BookkeepingActionButton: View {
                 }
             }
             .foregroundStyle(.white)
-            .frame(width: 46, height: 46)
-            .background(tint, in: Circle())
+            .frame(width: 48, height: 48)
+            .background {
+                if isTranslucent {
+                    Circle()
+                        .fill(.ultraThinMaterial)
+                        .overlay(
+                            Circle()
+                                .fill(tint.opacity(0.85))
+                        )
+                        .overlay(
+                            Circle()
+                                .strokeBorder(.white.opacity(0.28), lineWidth: 0.8)
+                        )
+                } else {
+                    Circle()
+                        .fill(tint)
+                }
+            }
+            .shadow(
+                color: tint.opacity(isTranslucent ? 0.22 : 0.28),
+                radius: isTranslucent ? 6 : 8,
+                x: 0,
+                y: 3
+            )
         }
         .buttonStyle(.tactile)
         .accessibilityLabel(isAI ? "AI 记账" : "记一笔")

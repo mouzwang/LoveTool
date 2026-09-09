@@ -64,13 +64,13 @@ enum MoneyValue {
         return formatter
     }()
 
-    static func minorUnits(from input: String) -> Int64? {
+    static func minorUnits(from input: String, allowsNegative: Bool = false) -> Int64? {
         let normalized = input
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: ",", with: "")
         guard !normalized.isEmpty,
               let decimal = Decimal(string: normalized, locale: Locale(identifier: "en_US_POSIX")),
-              decimal >= 0 else {
+              allowsNegative || decimal >= 0 else {
             return nil
         }
 
