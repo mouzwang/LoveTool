@@ -171,6 +171,76 @@ final class TransactionLifecycleUITests: XCTestCase {
         return XCTWaiter.wait(for: [expectation], timeout: 5) == .completed
     }
 
+    func testCalculatorFullExpressionDeferredEvaluationAndRunningTotal() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-reset"]
+        app.launch()
+
+        createSavingsAccount(in: app)
+        app.buttons["账本"].tap()
+        app.buttons["记一笔"].tap()
+
+        let amountField = app.textFields["transaction-amount-field"]
+        XCTAssertTrue(amountField.waitForExistence(timeout: 5))
+
+        // 1. 验证初始状态：公式行隐藏，右下角为「完成」
+        let formulaDisplay = app.staticTexts["transaction-formula-display"]
+        XCTAssertFalse(formulaDisplay.exists, "初始状态公式行不应显示")
+        XCTAssertTrue(app.buttons["save-transaction-button"].exists, "初始状态右下角应为完成按钮")
+
+        // 2. 点击 3：主金额为 3，公式行仍不显示（未点运算符）
+        app.buttons["transaction-key-3"].tap()
+        XCTAssertEqual(amountField.value as? String, "3")
+        XCTAssertFalse(formulaDisplay.exists, "仅输入单笔数字时公式行不应显示")
+
+        // 3. 点击 +：开始计算，公式行出现并显示 3 +，右下角切换为 =
+        app.buttons["transaction-key-+"].tap()
+        XCTAssertTrue(formulaDisplay.waitForExistence(timeout: 2))
+        XCTAssertEqual(formulaDisplay.label, "3 +")
+        XCTAssertEqual(amountField.value as? String, "3")
+        XCTAssertTrue(app.buttons["transaction-key-equals"].exists, "开始计算后右下角应切换为等号键")
+
+        // 4. 点击 3：公式行保持未折算的 3 + 3，主金额实时汇总为 6
+        app.buttons["transaction-key-3"].tap()
+        XCTAssertEqual(formulaDisplay.label, "3 + 3")
+        XCTAssertEqual(amountField.value as? String, "6")
+
+        // 5. 再次点击 +：公式行显示 3 + 3 +，主金额保持 6
+        app.buttons["transaction-key-+"].tap()
+        XCTAssertEqual(formulaDisplay.label, "3 + 3 +")
+        XCTAssertEqual(amountField.value as? String, "6")
+
+        // 6. 点击第三个 3：公式行显示 3 + 3 + 3，主金额实时汇总为 9
+        app.buttons["transaction-key-3"].tap()
+        XCTAssertEqual(formulaDisplay.label, "3 + 3 + 3")
+        XCTAssertEqual(amountField.value as? String, "9")
+
+        // 保存截图 1：显示公式 3 + 3 + 3，主结果 9，等号按键
+        saveScreenshot(app, named: "test_calculator_expression_running_total")
+
+        // 7. 点击 =：计算完成，公式行消失，主金额为 9，右下角切回完成
+        app.buttons["transaction-key-equals"].tap()
+        XCTAssertFalse(formulaDisplay.exists, "点击等号后公式行应清空并收起")
+        XCTAssertEqual(amountField.value as? String, "9")
+        XCTAssertTrue(app.buttons["save-transaction-button"].exists, "计算完成后右下角应切回完成按钮")
+
+        // 保存截图 2：公式行已收起，主金额保持 9，按键切回完成
+        saveScreenshot(app, named: "test_calculator_after_equals_completed")
+
+        // 8. 保存流水并验证流水列表
+        app.buttons["save-transaction-button"].tap()
+        let createdRow = app.descendants(matching: .any).matching(identifier: "transaction-row").firstMatch
+        XCTAssertTrue(createdRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["¥9.00"].exists, "保存后流水列表应成功展示 ¥9.00 账单")
+    }
+
+    private func saveScreenshot(_ app: XCUIApplication, named name: String) {
+        let screenshot = app.screenshot()
+        let url = URL(fileURLWithPath: "/tmp/\(name).png")
+        try? screenshot.pngRepresentation.write(to: url)
+        keepScreenshot(app, named: name)
+    }
+
     private func keepScreenshot(_ app: XCUIApplication, named name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
