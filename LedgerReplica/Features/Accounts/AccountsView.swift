@@ -324,12 +324,12 @@ private struct AccountDetailView: View {
             }
             .background(AppTheme.canvas)
 
-            // Floating action buttons (semi-translucent frosted glass)
+            // Floating action buttons
             VStack(spacing: 12) {
-                BookkeepingActionButton(isAI: true, isTranslucent: true) {
+                BookkeepingActionButton(isAI: true) {
                     showsAIAssistant = true
                 }
-                BookkeepingActionButton(isTranslucent: true) {
+                BookkeepingActionButton {
                     composer.presentNew(accountID: account.id)
                 }
             }

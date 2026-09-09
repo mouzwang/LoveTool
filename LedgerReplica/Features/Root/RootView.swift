@@ -113,11 +113,9 @@ struct RootView: View {
 /// Shared by the ledger launchers and the account detail floating buttons.
 struct BookkeepingActionButton: View {
     var isAI = false
-    var isTranslucent = true
     let action: () -> Void
 
     private var tint: Color { isAI ? AppTheme.blue : AppTheme.transfer }
-    private var accent: Color { isAI ? AppTheme.blue : Color(hex: "D49000") }
 
     var body: some View {
         Button(action: action) {
@@ -127,35 +125,20 @@ struct BookkeepingActionButton: View {
                         Image(systemName: "doc.text")
                             .font(.system(size: 22, weight: .semibold))
                         Image(systemName: "sparkles")
-                            .font(.system(size: 11, weight: .bold))
-                            .offset(x: 6, y: -4)
+                            .font(.system(size: 12, weight: .bold))
+                            .padding(2)
+                            .background(tint, in: Circle())
+                            .offset(x: 7, y: -5)
                     }
                 } else {
                     Image(systemName: "plus")
                         .font(.system(size: 22, weight: .bold))
                 }
             }
-            .foregroundStyle(isTranslucent ? accent : .white)
-            .frame(width: 48, height: 48)
-            .background {
-                if isTranslucent {
-                    Circle()
-                        .fill(tint.opacity(0.22))
-                        .overlay(
-                            Circle()
-                                .strokeBorder(accent.opacity(0.85), lineWidth: 1.5)
-                        )
-                } else {
-                    Circle()
-                        .fill(tint)
-                }
-            }
-            .shadow(
-                color: tint.opacity(isTranslucent ? 0.15 : 0.28),
-                radius: isTranslucent ? 5 : 8,
-                x: 0,
-                y: 3
-            )
+            .foregroundStyle(.white)
+            .frame(width: 46, height: 46)
+            .background(tint, in: Circle())
+            .shadow(color: tint.opacity(0.28), radius: 8, x: 0, y: 4)
         }
         .buttonStyle(.tactile)
         .accessibilityLabel(isAI ? "AI 记账" : "记一笔")
@@ -166,7 +149,7 @@ private struct AIAssistantLauncherButton: View {
     let action: () -> Void
 
     var body: some View {
-        BookkeepingActionButton(isAI: true, isTranslucent: true, action: action)
+        BookkeepingActionButton(isAI: true, action: action)
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.trailing, 26)
             .padding(.bottom, 129)
@@ -177,7 +160,7 @@ private struct TransactionLauncherButton: View {
     let action: () -> Void
 
     var body: some View {
-        BookkeepingActionButton(isTranslucent: true, action: action)
+        BookkeepingActionButton(action: action)
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.trailing, 26)
             .padding(.bottom, 71)
