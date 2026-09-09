@@ -258,6 +258,13 @@ private struct BorrowCard: View {
     }
 }
 
+private struct AccountDetailScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 private struct AccountDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -273,15 +280,56 @@ private struct AccountDetailView: View {
     @State private var showsAIAssistant = false
     @State private var aiSession: AIAssistantSession
 
+    @State private var isScrolling = false
+    @State private var scrollTask: Task<Void, Never>? = nil
+    @State private var lastScrollOffset: CGFloat = 0
+
     init(account: Account) {
         self.account = account
         _aiSession = State(initialValue: AIAssistantSession(defaultAccountID: account.id))
+    }
+
+    private func markScrolling() {
+        if !isScrolling {
+            withAnimation(.easeOut(duration: 0.15)) {
+                isScrolling = true
+            }
+        }
+        scheduleRestore()
+    }
+
+    private func handleScroll(offset: CGFloat) {
+        guard abs(offset - lastScrollOffset) > 1 else { return }
+        lastScrollOffset = offset
+        markScrolling()
+    }
+
+    private func scheduleRestore() {
+        scrollTask?.cancel()
+        scrollTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isScrolling = false
+            }
+        }
     }
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             ScrollView {
                 VStack(spacing: 16) {
+                    Color.clear
+                        .frame(height: 0)
+                        .background(
+                            GeometryReader { proxy in
+                                Color.clear.preference(
+                                    key: AccountDetailScrollOffsetKey.self,
+                                    value: proxy.frame(in: .named("AccountDetailScroll")).minY
+                                )
+                            }
+                        )
+
                     accountCard
 
                     if showsBalanceInfoBanner {
@@ -322,9 +370,22 @@ private struct AccountDetailView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 96)
             }
+            .coordinateSpace(name: "AccountDetailScroll")
+            .onPreferenceChange(AccountDetailScrollOffsetKey.self) { offset in
+                handleScroll(offset: offset)
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 2)
+                    .onChanged { _ in
+                        markScrolling()
+                    }
+                    .onEnded { _ in
+                        scheduleRestore()
+                    }
+            )
             .background(AppTheme.canvas)
 
-            // Floating action buttons
+            // Floating action buttons (Option B: Auto-dim to 15% on scroll)
             VStack(spacing: 12) {
                 BookkeepingActionButton(isAI: true) {
                     showsAIAssistant = true
@@ -333,6 +394,9 @@ private struct AccountDetailView: View {
                     composer.presentNew(accountID: account.id)
                 }
             }
+            .opacity(isScrolling ? 0.15 : 1.0)
+            .scaleEffect(isScrolling ? 0.94 : 1.0)
+            .animation(.easeInOut(duration: 0.2), value: isScrolling)
             .padding(.trailing, 22)
             .padding(.bottom, 26)
         }
