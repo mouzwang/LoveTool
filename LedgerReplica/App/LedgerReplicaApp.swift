@@ -57,6 +57,9 @@ struct LedgerReplicaApp: App {
                     catalog.refresh(from: modelContainer.mainContext)
                     catalog.prewarmSymbols()
                     syncEngine.startAutoSync()
+                    Task.detached(priority: .utility) {
+                        await GlobalSearchEngine.shared.buildIndexIfNeeded(container: modelContainer)
+                    }
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {

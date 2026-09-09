@@ -1873,6 +1873,7 @@ enum TransactionWriter {
 
         try ChangeJournal.recordEntry(target, op: .upsert, in: context)
         try context.save()
+        Task { await GlobalSearchEngine.shared.invalidate() }
         return target
     }
 
@@ -1889,6 +1890,7 @@ enum TransactionWriter {
         context.delete(entry)
         try context.save()
         try? TransactionMetadataStore.delete(for: entryID)
+        Task { await GlobalSearchEngine.shared.invalidate() }
     }
 
     @discardableResult

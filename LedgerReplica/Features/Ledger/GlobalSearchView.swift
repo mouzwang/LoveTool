@@ -1,7 +1,7 @@
 import SwiftData
 import SwiftUI
 
-enum GlobalSearchKindFilter: String, CaseIterable, Identifiable {
+enum GlobalSearchKindFilter: String, CaseIterable, Identifiable, Sendable {
     case all = "全部"
     case expense = "支出"
     case income = "收入"
@@ -21,50 +21,376 @@ enum GlobalSearchKindFilter: String, CaseIterable, Identifiable {
     }
 }
 
-private struct SearchIndexItem: Identifiable {
+struct SearchEntrySnapshot: Identifiable, Sendable {
     let id: UUID
-    let entry: LedgerEntry
     let occurredAt: Date
     let monthStart: Date
     let monthTitle: String
     let kind: EntryKind
     let amountMinor: Int64
-    let searchableText: String
+    let originalAmountMinor: Int64?
+    let discountMinor: Int64?
+    let categoryName: String
+    let accountDisplayText: String
+    let note: String
+    let ledgerName: String?
+    let iconAsset: String?
+    let iconSymbol: String
+    let timeText: String
+    let amountFormattedText: String
+    let originalAmountFormattedText: String?
+
+    // Pre-calculated tokens for fast searching
+    let noteLower: String
+    let categoryNameLower: String
+    let accountDisplayTextLower: String
+    let ledgerNameLower: String?
+    let amountWholeYuan: Int64
+    let amountExactString: String
+}
+
+struct SearchMonthSection: Identifiable, Sendable {
+    let id: Date
+    let monthStart: Date
+    let title: String
+    let items: [SearchEntrySnapshot]
+    let expenseMinor: Int64
+    let incomeMinor: Int64
+}
+
+struct SearchResultSet: Sendable {
+    let sections: [SearchMonthSection]
+    let totalCount: Int
+    let totalExpense: Int64
+    let totalIncome: Int64
+}
+
+actor GlobalSearchEngine {
+    static let shared = GlobalSearchEngine()
+
+    private var snapshots: [SearchEntrySnapshot] = []
+    private var isIndexed = false
+    private var isIndexing = false
+
+    func invalidate() {
+        isIndexed = false
+    }
+
+    func buildIndexIfNeeded(container: ModelContainer) async {
+        guard !isIndexed, !isIndexing else { return }
+        isIndexing = true
+        defer { isIndexing = false }
+
+        await Task.detached(priority: .utility) {
+            let context = ModelContext(container)
+            context.autosaveEnabled = false
+
+            // 1. Fetch ledgers once to map id -> name without faulting
+            let ledgers = (try? context.fetch(FetchDescriptor<Ledger>())) ?? []
+            let ledgerMap = Dictionary(uniqueKeysWithValues: ledgers.map { ($0.id, $0.name) })
+
+            // 2. Fetch categories once to resolve icons without faulting
+            let categories = (try? context.fetch(FetchDescriptor<LedgerCategory>())) ?? []
+            var categoryIconMap: [String: (asset: String?, symbol: String)] = [:]
+            for cat in categories {
+                let icon = CategorySymbolResolver.icon(
+                    for: cat.name,
+                    parentName: nil,
+                    sourceIdentifier: cat.sourceIdentifier,
+                    storedSymbol: cat.systemSymbol,
+                    kind: cat.kind
+                )
+                categoryIconMap["\(cat.kindRaw):\(cat.name)"] = (icon.assetName, icon.systemSymbol)
+                if let src = cat.sourceIdentifier {
+                    categoryIconMap["id:\(src)"] = (icon.assetName, icon.systemSymbol)
+                }
+            }
+
+            // 3. Fetch all confirmed entries
+            let descriptor = FetchDescriptor<LedgerEntry>(
+                predicate: #Predicate<LedgerEntry> { entry in
+                    entry.statusRaw == "confirmed"
+                },
+                sortBy: [SortDescriptor(\LedgerEntry.occurredAt, order: .reverse)]
+            )
+
+            let entries = (try? context.fetch(descriptor)) ?? []
+            let calendar = Calendar.current
+            var items: [SearchEntrySnapshot] = []
+            items.reserveCapacity(entries.count)
+
+            var monthTitleCache: [Date: String] = [:]
+
+            for entry in entries {
+                let date = entry.occurredAt
+                let monthStart = calendar.dateInterval(of: .month, for: date)?.start ?? date
+                let monthTitle: String
+                if let cached = monthTitleCache[monthStart] {
+                    monthTitle = cached
+                } else {
+                    let formatted = monthStart.formatted(.dateTime.year().month())
+                    monthTitleCache[monthStart] = formatted
+                    monthTitle = formatted
+                }
+
+                let ledgerName = entry.ledger.flatMap { ledgerMap[$0.id] }
+                let icon = categoryIconMap["\(entry.kindRaw):\(entry.categoryName)"]
+                    ?? (entry.categorySourceIdentifier.flatMap { categoryIconMap["id:\($0)"] })
+                    ?? {
+                        let res = CategorySymbolResolver.icon(
+                            for: entry.categoryName,
+                            parentName: nil,
+                            sourceIdentifier: entry.categorySourceIdentifier,
+                            storedSymbol: "",
+                            kind: entry.kind
+                        )
+                        return (res.assetName, res.systemSymbol)
+                    }()
+
+                let accountText = entry.accountDisplayText ?? ""
+                let amountWhole = entry.amountMinor / 100
+                let remainder = abs(entry.amountMinor % 100)
+                let exactStr: String
+                if remainder == 0 {
+                    exactStr = "\(amountWhole)"
+                } else if remainder % 10 == 0 {
+                    exactStr = String(format: "%lld.%lld", amountWhole, remainder / 10)
+                } else {
+                    exactStr = String(format: "%lld.%02lld", amountWhole, remainder)
+                }
+
+                let sign = (entry.kind == .expense) ? "-" : ((entry.kind == .income || entry.kind == .refund) ? "+" : "")
+                let amountText = "\(sign)\(MoneyValue.formatted(entry.amountMinor))"
+                let origText: String?
+                if let orig = entry.originalAmountMinor, orig > entry.amountMinor {
+                    origText = MoneyValue.formatted(orig)
+                } else {
+                    origText = nil
+                }
+
+                items.append(SearchEntrySnapshot(
+                    id: entry.id,
+                    occurredAt: date,
+                    monthStart: monthStart,
+                    monthTitle: monthTitle,
+                    kind: entry.kind,
+                    amountMinor: entry.amountMinor,
+                    originalAmountMinor: entry.originalAmountMinor,
+                    discountMinor: entry.discountMinor,
+                    categoryName: entry.categoryName,
+                    accountDisplayText: accountText,
+                    note: entry.note,
+                    ledgerName: ledgerName,
+                    iconAsset: icon.asset,
+                    iconSymbol: icon.symbol,
+                    timeText: date.formatted(date: .omitted, time: .shortened),
+                    amountFormattedText: amountText,
+                    originalAmountFormattedText: origText,
+                    noteLower: entry.note.lowercased(),
+                    categoryNameLower: entry.categoryName.lowercased(),
+                    accountDisplayTextLower: accountText.lowercased(),
+                    ledgerNameLower: ledgerName?.lowercased(),
+                    amountWholeYuan: amountWhole,
+                    amountExactString: exactStr
+                ))
+            }
+
+            await GlobalSearchEngine.shared.setSnapshots(items)
+        }.value
+    }
+
+    fileprivate func setSnapshots(_ items: [SearchEntrySnapshot]) {
+        self.snapshots = items
+        self.isIndexed = true
+    }
+
+    func search(query rawQuery: String, filter: GlobalSearchKindFilter, limit: Int = 50) -> SearchResultSet {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else {
+            return SearchResultSet(sections: [], totalCount: 0, totalExpense: 0, totalIncome: 0)
+        }
+
+        let queryDouble = Double(query)
+        let queryInt = Int64(query)
+        let queryMinor: Int64? = queryDouble.map { Int64(round($0 * 100)) }
+
+        var matches: [SearchEntrySnapshot] = []
+        var totalCount = 0
+        var totalExpense: Int64 = 0
+        var totalIncome: Int64 = 0
+
+        for item in snapshots {
+            if let targetKind = filter.kind, item.kind != targetKind {
+                continue
+            }
+
+            var isMatch = false
+            if item.noteLower.contains(query)
+                || item.categoryNameLower.contains(query)
+                || item.accountDisplayTextLower.contains(query)
+                || (item.ledgerNameLower?.contains(query) == true) {
+                isMatch = true
+            }
+
+            if !isMatch {
+                if let queryMinor, item.amountMinor == queryMinor {
+                    isMatch = true
+                } else if let queryInt, item.amountWholeYuan == queryInt {
+                    isMatch = true
+                } else if item.amountExactString == query {
+                    isMatch = true
+                }
+            }
+
+            if isMatch {
+                totalCount += 1
+                if item.kind == .expense {
+                    totalExpense += item.amountMinor
+                } else if item.kind == .income || item.kind == .refund {
+                    totalIncome += item.amountMinor
+                }
+                if matches.count < limit {
+                    matches.append(item)
+                }
+            }
+        }
+
+        var monthBuckets: [Date: (title: String, items: [SearchEntrySnapshot], expense: Int64, income: Int64)] = [:]
+        var monthOrder: [Date] = []
+
+        for item in matches {
+            if var bucket = monthBuckets[item.monthStart] {
+                bucket.items.append(item)
+                if item.kind == .expense { bucket.expense += item.amountMinor }
+                else if item.kind == .income || item.kind == .refund { bucket.income += item.amountMinor }
+                monthBuckets[item.monthStart] = bucket
+            } else {
+                monthOrder.append(item.monthStart)
+                let exp = (item.kind == .expense) ? item.amountMinor : 0
+                let inc = (item.kind == .income || item.kind == .refund) ? item.amountMinor : 0
+                monthBuckets[item.monthStart] = (item.monthTitle, [item], exp, inc)
+            }
+        }
+
+        let sections = monthOrder.compactMap { date -> SearchMonthSection? in
+            guard let bucket = monthBuckets[date] else { return nil }
+            return SearchMonthSection(
+                id: date,
+                monthStart: date,
+                title: bucket.title,
+                items: bucket.items,
+                expenseMinor: bucket.expense,
+                incomeMinor: bucket.income
+            )
+        }
+
+        return SearchResultSet(
+            sections: sections,
+            totalCount: totalCount,
+            totalExpense: totalExpense,
+            totalIncome: totalIncome
+        )
+    }
+}
+
+struct SearchResultRow: View {
+    let item: SearchEntrySnapshot
+
+    private var accountText: String {
+        if let ledgerName = item.ledgerName, !ledgerName.isEmpty {
+            if !item.accountDisplayText.isEmpty {
+                return "\(ledgerName) · \(item.accountDisplayText)"
+            }
+            return ledgerName
+        }
+        return item.accountDisplayText.isEmpty ? "未关联账户" : item.accountDisplayText
+    }
+
+    var body: some View {
+        HStack(alignment: .transactionSummaryCenter, spacing: 12) {
+            Group {
+                if item.kind == .expense || item.kind == .income {
+                    CategoryIconView(
+                        assetName: item.iconAsset,
+                        systemSymbol: item.iconSymbol,
+                        renderingMode: .template
+                    )
+                    .font(.system(size: 28))
+                    .foregroundStyle(item.kind == .expense ? AppTheme.expense : AppTheme.income)
+                } else {
+                    TransactionKindIconView(kind: item.kind)
+                }
+            }
+            .frame(width: 28, height: 28)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.categoryName.isEmpty ? item.kind.title : item.categoryName)
+                        .font(.system(size: 16, weight: .semibold))
+                    HStack(spacing: 4) {
+                        Text(item.timeText)
+                            .fixedSize()
+                        if !item.note.isEmpty {
+                            Text("· \(item.note)")
+                                .lineLimit(1)
+                        }
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                }
+                .alignmentGuide(.transactionSummaryCenter) { $0[VerticalAlignment.center] }
+
+                if let discount = item.discountMinor, discount > 0 {
+                    Text("优惠 \(MoneyValue.formatted(discount))")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color(hex: "A5A6A8"))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color(hex: "F1F1F2"), in: RoundedRectangle(cornerRadius: 4))
+                }
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if let original = item.originalAmountFormattedText {
+                        Text(original)
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(Color(hex: "A5A6A8"))
+                            .strikethrough(true, color: Color(hex: "A5A6A8"))
+                    }
+                    Text(item.amountFormattedText)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle((item.kind == .income || item.kind == .refund) ? AppTheme.income : .primary)
+                }
+                Text(accountText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
 }
 
 struct GlobalSearchView: View {
+    @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    @Query(
-        filter: #Predicate<LedgerEntry> { entry in
-            entry.statusRaw == "confirmed"
-        },
-        sort: [SortDescriptor(\LedgerEntry.occurredAt, order: .reverse)]
-    ) private var allEntries: [LedgerEntry]
 
     @State private var searchText = ""
     @State private var selectedFilter: GlobalSearchKindFilter = .all
     @State private var selectedEntry: LedgerEntry?
     @FocusState private var isSearchFocused: Bool
 
-    // Precomputed in-memory search index
-    @State private var searchIndex: [SearchIndexItem] = []
-
-    // Decoupled search results state
-    @State private var monthSections: [MonthSection] = []
+    // Search results state
+    @State private var monthSections: [SearchMonthSection] = []
     @State private var totalMatchCount: Int = 0
     @State private var totalExpense: Int64 = 0
     @State private var totalIncome: Int64 = 0
     @State private var isSearching = false
     @State private var searchTask: Task<Void, Never>?
-
-    struct MonthSection: Identifiable {
-        let monthStart: Date
-        let title: String
-        let entries: [LedgerEntry]
-        var id: Date { monthStart }
-        let expenseMinor: Int64
-        let incomeMinor: Int64
-    }
 
     var body: some View {
         NavigationStack {
@@ -200,19 +526,29 @@ struct GlobalSearchView: View {
 
                                         Divider()
 
-                                        ForEach(section.entries) { entry in
-                                            Button(action: { selectedEntry = entry }) {
-                                                TransactionRow(entry: entry, showsLedger: true)
+                                        ForEach(section.items) { item in
+                                            Button(action: {
+                                                openDetail(for: item.id)
+                                            }) {
+                                                SearchResultRow(item: item)
                                             }
                                             .buttonStyle(.plain)
 
-                                            if entry.id != section.entries.last?.id {
+                                            if item.id != section.items.last?.id {
                                                 Divider().padding(.leading, 54)
                                             }
                                         }
                                     }
                                     .background(.white, in: RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous))
                                     .clipShape(RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous))
+                                }
+
+                                if totalMatchCount > 50 {
+                                    Text("已展示前 50 条结果，输入更详细关键词可缩小范围")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(AppTheme.secondaryText)
+                                        .padding(.top, 8)
+                                        .padding(.bottom, 16)
                                 }
                             }
                         }
@@ -230,62 +566,28 @@ struct GlobalSearchView: View {
                 TransactionDetailView(entry: entry)
             }
         }
-        .onAppear {
+        .task {
             isSearchFocused = true
-            buildIndex()
-        }
-        .onChange(of: allEntries.count) { _, _ in
-            buildIndex()
+            await GlobalSearchEngine.shared.buildIndexIfNeeded(container: modelContext.container)
         }
         .onChange(of: searchText) { _, _ in
             performSearch(immediate: false)
         }
     }
 
-    private func buildIndex() {
-        guard !allEntries.isEmpty else { return }
-        let calendar = Calendar.current
-        var items: [SearchIndexItem] = []
-        items.reserveCapacity(allEntries.count)
-
-        var monthTitleCache: [Date: String] = [:]
-
-        for entry in allEntries {
-            let date = entry.occurredAt
-            let monthStart = calendar.dateInterval(of: .month, for: date)?.start ?? date
-            let monthTitle: String
-            if let cached = monthTitleCache[monthStart] {
-                monthTitle = cached
-            } else {
-                let formatted = monthStart.formatted(.dateTime.year().month())
-                monthTitleCache[monthStart] = formatted
-                monthTitle = formatted
-            }
-
-            let account = entry.accountDisplayText ?? ""
-            let ledgerName = entry.ledger?.name ?? ""
-            let amountYuan = String(Double(entry.amountMinor) / 100.0)
-            let amountInt = String(entry.amountMinor / 100)
-
-            let combined = "\(entry.categoryName) \(entry.note) \(account) \(ledgerName) \(amountYuan) \(amountInt)".lowercased()
-
-            items.append(SearchIndexItem(
-                id: entry.id,
-                entry: entry,
-                occurredAt: date,
-                monthStart: monthStart,
-                monthTitle: monthTitle,
-                kind: entry.kind,
-                amountMinor: entry.amountMinor,
-                searchableText: combined
-            ))
+    private func openDetail(for id: UUID) {
+        var descriptor = FetchDescriptor<LedgerEntry>(
+            predicate: #Predicate<LedgerEntry> { $0.id == id }
+        )
+        descriptor.fetchLimit = 1
+        if let entry = try? modelContext.fetch(descriptor).first {
+            selectedEntry = entry
         }
-        self.searchIndex = items
     }
 
     private func performSearch(immediate: Bool) {
         searchTask?.cancel()
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let filter = selectedFilter
 
         if query.isEmpty {
@@ -293,69 +595,27 @@ struct GlobalSearchView: View {
             totalMatchCount = 0
             totalExpense = 0
             totalIncome = 0
+            isSearching = false
             return
         }
 
-        let indexSnapshot = searchIndex
-        guard !indexSnapshot.isEmpty else { return }
-
+        isSearching = true
         searchTask = Task {
             if !immediate {
-                // Debounce 50ms for buttery smooth typing
-                try? await Task.sleep(nanoseconds: 50_000_000)
+                try? await Task.sleep(nanoseconds: 200_000_000) // 200ms debounce
             }
             guard !Task.isCancelled else { return }
 
-            var matches: [SearchIndexItem] = []
-            var expenseSum: Int64 = 0
-            var incomeSum: Int64 = 0
-
-            for item in indexSnapshot {
-                if Task.isCancelled { return }
-                if let targetKind = filter.kind, item.kind != targetKind {
-                    continue
-                }
-                if item.searchableText.contains(query) {
-                    matches.append(item)
-                    if item.kind == .expense {
-                        expenseSum += item.amountMinor
-                    } else if item.kind == .income || item.kind == .refund {
-                        incomeSum += item.amountMinor
-                    }
-                }
-            }
-
+            let resultSet = await GlobalSearchEngine.shared.search(query: query, filter: filter, limit: 50)
             guard !Task.isCancelled else { return }
-
-            // Group into month sections (limit displayed results to first 200 for silky scrolling)
-            var monthBuckets: [Date: (title: String, entries: [LedgerEntry], expense: Int64, income: Int64)] = [:]
-            let displayMatches = matches.prefix(200)
-
-            for item in displayMatches {
-                if var bucket = monthBuckets[item.monthStart] {
-                    bucket.entries.append(item.entry)
-                    if item.kind == .expense { bucket.expense += item.amountMinor }
-                    else if item.kind == .income || item.kind == .refund { bucket.income += item.amountMinor }
-                    monthBuckets[item.monthStart] = bucket
-                } else {
-                    let exp = (item.kind == .expense) ? item.amountMinor : 0
-                    let inc = (item.kind == .income || item.kind == .refund) ? item.amountMinor : 0
-                    monthBuckets[item.monthStart] = (item.monthTitle, [item.entry], exp, inc)
-                }
-            }
-
-            let sortedSections = monthBuckets
-                .map { MonthSection(monthStart: $0.key, title: $0.value.title, entries: $0.value.entries, expenseMinor: $0.value.expense, incomeMinor: $0.value.income) }
-                .sorted { $0.monthStart > $1.monthStart }
 
             await MainActor.run {
                 guard !Task.isCancelled else { return }
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    self.monthSections = sortedSections
-                    self.totalMatchCount = matches.count
-                    self.totalExpense = expenseSum
-                    self.totalIncome = incomeSum
-                }
+                self.monthSections = resultSet.sections
+                self.totalMatchCount = resultSet.totalCount
+                self.totalExpense = resultSet.totalExpense
+                self.totalIncome = resultSet.totalIncome
+                self.isSearching = false
             }
         }
     }
