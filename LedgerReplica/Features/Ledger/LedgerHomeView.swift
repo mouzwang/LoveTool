@@ -60,23 +60,13 @@ struct LedgerHomeView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Color.clear
-                        .frame(height: 0)
-                        .background(
-                            GeometryReader { proxy in
-                                Color.clear.preference(
-                                    key: LedgerHomeScrollOffsetKey.self,
-                                    value: proxy.frame(in: .named("LedgerHomeScroll")).minY
-                                )
-                            }
-                        )
-
                     HStack {
                         Button(action: {}) {
                             Image(systemName: "arrow.left.arrow.right")
                                 .frame(width: 28, height: 28)
                         }
                         .accessibilityLabel("切换账本")
+                        .accessibilityIdentifier("ledger_switch_button")
                         Spacer()
                         HStack(spacing: 18) {
                             Button(action: {
@@ -91,17 +81,27 @@ struct LedgerHomeView: View {
                                     .frame(width: 28, height: 28)
                             }
                             .accessibilityLabel(isSearchActive ? "收起搜索" : "搜索当月流水")
+                            .accessibilityIdentifier("ledger_search_button")
 
                             Button(action: {}) {
                                 Image(systemName: "ellipsis.circle.fill")
                                     .frame(width: 28, height: 28)
                             }
                             .accessibilityLabel("更多选项")
+                            .accessibilityIdentifier("ledger_more_button")
                         }
                     }
                     .frame(height: 28)
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(AppTheme.blue)
+                    .background(
+                        GeometryReader { proxy in
+                            Color.clear.preference(
+                                key: LedgerHomeScrollOffsetKey.self,
+                                value: proxy.frame(in: .named("LedgerHomeScroll")).minY
+                            )
+                        }
+                    )
 
                     if isSearchActive {
                         HStack(spacing: 10) {
@@ -140,6 +140,7 @@ struct LedgerHomeView: View {
                     HStack {
                         Text("默认账本")
                             .font(.system(size: 28, weight: .bold))
+                            .accessibilityIdentifier("ledger_title")
                         Spacer()
                         NavigationLink {
                             SettingsView()
@@ -150,6 +151,7 @@ struct LedgerHomeView: View {
                                 .frame(width: 32, height: 32)
                         }
                         .accessibilityLabel("设置")
+                        .accessibilityIdentifier("ledger_avatar_button")
                     }
                     .frame(height: 38)
 

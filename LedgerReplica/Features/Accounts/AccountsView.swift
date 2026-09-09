@@ -45,12 +45,14 @@ struct AccountsView: View {
                                     .frame(width: 28, height: 28)
                             }
                             .accessibilityLabel("全局搜索")
+                            .accessibilityIdentifier("assets_search_button")
 
                             Button(action: { showSortView = true }) {
                                 Image(systemName: "ellipsis.circle.fill")
                                     .frame(width: 28, height: 28)
                             }
                             .accessibilityLabel("更多选项")
+                            .accessibilityIdentifier("assets_more_button")
                         }
                     }
                     .frame(height: 28)
@@ -60,6 +62,7 @@ struct AccountsView: View {
                     HStack {
                         Text("资产")
                             .font(.system(size: 28, weight: .bold))
+                            .accessibilityIdentifier("assets_title")
                         Spacer()
                         NavigationLink {
                             SettingsView()
@@ -70,6 +73,7 @@ struct AccountsView: View {
                                 .frame(width: 32, height: 32)
                         }
                         .accessibilityLabel("设置")
+                        .accessibilityIdentifier("assets_avatar_button")
                     }
                     .frame(height: 38)
 

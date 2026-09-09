@@ -234,6 +234,63 @@ final class TransactionLifecycleUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["¥9.00"].exists, "保存后流水列表应成功展示 ¥9.00 账单")
     }
 
+    func testCompareLedgerAndAssetsTopHeaderPositions() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-reset"]
+        app.launch()
+
+        // 1. 测量账本页面头部组件位置
+        app.buttons["账本"].tap()
+        let ledgerSearch = app.buttons["ledger_search_button"]
+        let ledgerEllipsis = app.buttons["ledger_more_button"]
+        let ledgerTitle = app.staticTexts["ledger_title"]
+        let ledgerAvatar = app.buttons["ledger_avatar_button"]
+
+        XCTAssertTrue(ledgerTitle.waitForExistence(timeout: 5))
+        saveScreenshot(app, named: "compare_ledger_header_after")
+
+        let ledgerSearchFrame = ledgerSearch.frame
+        let ledgerEllipsisFrame = ledgerEllipsis.frame
+        let ledgerTitleFrame = ledgerTitle.frame
+        let ledgerAvatarFrame = ledgerAvatar.frame
+
+        print("=== 账本页面顶部组件 Frame (After Fix) ===")
+        print("Search: \(ledgerSearchFrame)")
+        print("Ellipsis: \(ledgerEllipsisFrame)")
+        print("Title: \(ledgerTitleFrame)")
+        print("Avatar: \(ledgerAvatarFrame)")
+
+        // 2. 测量资产页面头部组件位置
+        app.buttons["资产"].tap()
+        let assetsSearch = app.buttons["assets_search_button"]
+        let assetsEllipsis = app.buttons["assets_more_button"]
+        let assetsTitle = app.staticTexts["assets_title"]
+        let assetsAvatar = app.buttons["assets_avatar_button"]
+
+        XCTAssertTrue(assetsTitle.waitForExistence(timeout: 5))
+        saveScreenshot(app, named: "compare_assets_header_after")
+
+        let assetsSearchFrame = assetsSearch.frame
+        let assetsEllipsisFrame = assetsEllipsis.frame
+        let assetsTitleFrame = assetsTitle.frame
+        let assetsAvatarFrame = assetsAvatar.frame
+
+        print("=== 资产页面顶部组件 Frame (After Fix) ===")
+        print("Search: \(assetsSearchFrame)")
+        print("Ellipsis: \(assetsEllipsisFrame)")
+        print("Title: \(assetsTitleFrame)")
+        print("Avatar: \(assetsAvatarFrame)")
+
+        // 3. 严格断言头部组件完全像素级对齐
+        XCTAssertEqual(ledgerSearchFrame.minY, assetsSearchFrame.minY, accuracy: 1.0, "放大镜 Y 坐标应完全对齐")
+        XCTAssertEqual(ledgerSearchFrame.minX, assetsSearchFrame.minX, accuracy: 1.0, "放大镜 X 坐标应完全对齐")
+        XCTAssertEqual(ledgerEllipsisFrame.minY, assetsEllipsisFrame.minY, accuracy: 1.0, "更多按钮 Y 坐标应完全对齐")
+        XCTAssertEqual(ledgerEllipsisFrame.minX, assetsEllipsisFrame.minX, accuracy: 1.0, "更多按钮 X 坐标应完全对齐")
+        XCTAssertEqual(ledgerTitleFrame.minY, assetsTitleFrame.minY, accuracy: 1.0, "大标题 Y 坐标应完全对齐")
+        XCTAssertEqual(ledgerAvatarFrame.minY, assetsAvatarFrame.minY, accuracy: 1.0, "头像 Y 坐标应完全对齐")
+        XCTAssertEqual(ledgerAvatarFrame.minX, assetsAvatarFrame.minX, accuracy: 1.0, "头像 X 坐标应完全对齐")
+    }
+
     private func saveScreenshot(_ app: XCUIApplication, named name: String) {
         let screenshot = app.screenshot()
         let url = URL(fileURLWithPath: "/tmp/\(name).png")
