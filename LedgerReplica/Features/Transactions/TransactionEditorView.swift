@@ -874,19 +874,13 @@ enum ArithmeticOperation: String, CaseIterable {
 @Observable
 final class TransactionAmountInput {
     var amount: String
+    private(set) var currentOperand: String = ""
     private(set) var formulaDisplay: String = ""
     private(set) var tokens: [ExpressionToken] = []
+    private var shouldResetOnNextDigit: Bool = false
 
     var isCalculating: Bool {
         !tokens.isEmpty
-    }
-
-    var activePendingOperator: ArithmeticOperation? {
-        guard amount.isEmpty else { return nil }
-        if case .op(let op) = tokens.last {
-            return op
-        }
-        return nil
     }
 
     private static let decimalFormatter: NumberFormatter = {
@@ -901,6 +895,10 @@ final class TransactionAmountInput {
 
     init(amount: String) {
         self.amount = amount
+        self.currentOperand = amount
+        self.formulaDisplay = ""
+        self.tokens = []
+        self.shouldResetOnNextDigit = false
     }
 
     func handle(_ key: String) {
@@ -932,91 +930,118 @@ final class TransactionAmountInput {
     }
 
     func evaluate() {
+        guard !tokens.isEmpty else { return }
+
         var allTokens = tokens
-        if let current = parseDecimal(amount) {
+        if !currentOperand.isEmpty, let current = parseDecimal(currentOperand) {
             allTokens.append(.number(current))
         }
 
-        guard !allTokens.isEmpty else { return }
-
         if let result = Self.evaluateTokens(allTokens) {
-            let rounded = round2(result)
-            amount = formatDecimal(rounded)
+            let formatted = formatDecimal(result)
+            amount = formatted
+            currentOperand = formatted
             tokens = []
             formulaDisplay = ""
+            shouldResetOnNextDigit = true
         }
     }
 
     func clearOperation() {
         tokens = []
         formulaDisplay = ""
+        shouldResetOnNextDigit = false
+        amount = currentOperand
     }
 
     func clearAll() {
+        tokens = []
+        currentOperand = "0"
+        formulaDisplay = ""
         amount = "0"
-        clearOperation()
+        shouldResetOnNextDigit = false
     }
 
     func reset() {
+        tokens = []
+        currentOperand = ""
+        formulaDisplay = ""
         amount = ""
-        clearOperation()
+        shouldResetOnNextDigit = false
     }
 
     func toggleSign() {
-        if amount.hasPrefix("-") {
-            amount.removeFirst()
-            if amount.isEmpty { amount = "0" }
-        } else if !amount.isEmpty && amount != "0" {
-            amount = "-" + amount
+        shouldResetOnNextDigit = false
+        if currentOperand.hasPrefix("-") {
+            currentOperand.removeFirst()
+            if currentOperand.isEmpty { currentOperand = "0" }
+        } else if !currentOperand.isEmpty && currentOperand != "0" {
+            currentOperand = "-" + currentOperand
         } else {
-            amount = "-"
+            currentOperand = "-"
         }
-        updateFormulaDisplay()
+        updateState()
     }
 
     private func appendDigit(_ digit: String) {
-        let parts = amount.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 1 || parts[1].count < 2 else { return }
-        if amount == "0" || amount.isEmpty {
-            amount = digit
-        } else if amount == "-0" || amount == "-" {
-            amount = "-" + digit
-        } else if amount.count < 12 {
-            amount.append(digit)
+        if shouldResetOnNextDigit {
+            currentOperand = ""
+            shouldResetOnNextDigit = false
         }
-        updateFormulaDisplay()
+
+        let parts = currentOperand.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 1 || parts[1].count < 2 else { return }
+
+        if currentOperand == "0" || currentOperand.isEmpty {
+            currentOperand = digit
+        } else if currentOperand == "-0" || currentOperand == "-" {
+            currentOperand = "-" + digit
+        } else if currentOperand.count < 12 {
+            currentOperand.append(digit)
+        }
+        updateState()
     }
 
     private func appendDecimalPoint() {
-        if amount.isEmpty || amount == "0" {
-            amount = "0."
-        } else if amount == "-" {
-            amount = "-0."
-        } else if !amount.contains(".") {
-            amount.append(".")
+        if shouldResetOnNextDigit {
+            currentOperand = ""
+            shouldResetOnNextDigit = false
         }
-        updateFormulaDisplay()
+
+        if currentOperand.isEmpty || currentOperand == "0" {
+            currentOperand = "0."
+        } else if currentOperand == "-" {
+            currentOperand = "-0."
+        } else if !currentOperand.contains(".") {
+            currentOperand.append(".")
+        }
+        updateState()
     }
 
     private func handleMinus() {
-        // 如果当前为空或 0，且无前置算式，单按 - 直接开启负数录入
-        if tokens.isEmpty && (amount.isEmpty || amount == "0" || amount == "0.00") {
+        shouldResetOnNextDigit = false
+
+        // 如果当前未开始算式，且当前输入为空、0 或负号，单按 - 直接开启负数录入
+        if tokens.isEmpty && (currentOperand.isEmpty || currentOperand == "0" || currentOperand == "0.00" || currentOperand == "-") {
+            currentOperand = "-"
             amount = "-"
-            formulaDisplay = "-"
+            formulaDisplay = ""
             return
         }
         pushOperator(.subtract)
     }
 
     private func handleMultiplyDivide() {
-        if amount.isEmpty, case .op(let currentOp) = tokens.last {
+        shouldResetOnNextDigit = false
+
+        if currentOperand.isEmpty, case .op(let currentOp) = tokens.last {
             if currentOp == .multiply {
                 tokens[tokens.count - 1] = .op(.divide)
-                updateFormulaDisplay()
+                updateState()
                 return
             } else if currentOp == .divide {
                 tokens[tokens.count - 1] = .op(.multiply)
-                updateFormulaDisplay()
+                updateState()
                 return
             }
         }
@@ -1024,68 +1049,96 @@ final class TransactionAmountInput {
     }
 
     private func pushOperator(_ op: ArithmeticOperation) {
-        if amount.isEmpty {
+        shouldResetOnNextDigit = false
+
+        if currentOperand.isEmpty {
             // 如果刚输入完上一个运算符，连续点击运算符则直接替换
             if case .op = tokens.last {
                 tokens[tokens.count - 1] = .op(op)
-                updateFormulaDisplay()
+                updateState()
+                return
+            } else if tokens.isEmpty {
+                // 如果尚未开始算式且无当前输入，以当前 amount (或 0) 作为第一个操作数
+                let baseDecimal = parseDecimal(amount) ?? Decimal(0)
+                tokens.append(.number(baseDecimal))
+                tokens.append(.op(op))
+                currentOperand = ""
+                updateState()
                 return
             }
         }
 
-        if let current = parseDecimal(amount) {
+        if let current = parseDecimal(currentOperand) {
             tokens.append(.number(current))
             tokens.append(.op(op))
-            amount = ""
-            updateFormulaDisplay()
+            currentOperand = ""
+            updateState()
         }
     }
 
     private func delete() {
-        if !amount.isEmpty {
-            amount.removeLast()
-            if amount.isEmpty || amount == "-" {
-                amount = ""
+        shouldResetOnNextDigit = false
+
+        if !currentOperand.isEmpty {
+            currentOperand.removeLast()
+            if currentOperand == "-" || currentOperand == "-0" {
+                currentOperand = ""
             }
-            updateFormulaDisplay()
+            updateState()
             return
         }
 
-        // 如果 amount 为空，撤销上一级 token
+        // 如果 currentOperand 为空，且有 tokens，撤销上一级 token
         if !tokens.isEmpty {
             let lastToken = tokens.removeLast()
             switch lastToken {
             case .op:
-                // 撤销了操作符，把前面的数字恢复到 amount 中进行继续编辑
+                // 撤销了操作符，把前面的数字恢复到 currentOperand 中继续编辑
                 if let previousToken = tokens.popLast() {
                     switch previousToken {
                     case .number(let d):
-                        amount = formatDecimal(d)
+                        currentOperand = formatDecimal(d)
                     case .op:
                         break
                     }
                 }
             case .number(let d):
-                amount = formatDecimal(d)
+                currentOperand = formatDecimal(d)
             }
-            updateFormulaDisplay()
+            updateState()
         }
     }
 
-    private func updateFormulaDisplay() {
-        var str = ""
-        for token in tokens {
-            switch token {
-            case .number(let d):
-                str += "\(formatDecimal(d)) "
-            case .op(let op):
-                str += "\(op.rawValue) "
+    private func updateState() {
+        if !tokens.isEmpty {
+            // 正在进行多笔运算：上方公式栏展示完整未折算算式（如 3 + 3 + 3）
+            var str = ""
+            for token in tokens {
+                switch token {
+                case .number(let d):
+                    str += "\(formatDecimal(d)) "
+                case .op(let op):
+                    str += "\(op.rawValue) "
+                }
             }
+            if !currentOperand.isEmpty {
+                str += currentOperand
+            }
+            formulaDisplay = str.trimmingCharacters(in: .whitespaces)
+
+            // 主金额处实时汇总计算当前已录入的运算结果（如 3+3 时展示 6）
+            var evalTokens = tokens
+            if !currentOperand.isEmpty, let d = parseDecimal(currentOperand) {
+                evalTokens.append(.number(d))
+            }
+            if let result = Self.evaluateTokens(evalTokens) {
+                amount = formatDecimal(result)
+            }
+        } else {
+            // 未开始运算时，不展示上方灰色公式行
+            formulaDisplay = ""
+            amount = currentOperand
         }
-        if !amount.isEmpty {
-            str += amount
-        }
-        formulaDisplay = str.trimmingCharacters(in: .whitespaces)
     }
 
     static func evaluateTokens(_ tokens: [ExpressionToken]) -> Decimal? {
@@ -1180,7 +1233,7 @@ private struct TransactionAmountPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !input.formulaDisplay.isEmpty {
+            if input.isCalculating && !input.formulaDisplay.isEmpty {
                 Text(input.formulaDisplay)
                     .font(.system(size: 14, weight: .medium, design: .monospaced))
                     .foregroundStyle(.secondary)
@@ -1303,11 +1356,6 @@ private struct TransactionNumberKeyboard: View {
         let isMinus = key == "-"
         let isOperator = isPlus || isMinus || isMultiplyDivide
 
-        let activeOp = input.activePendingOperator
-        let isActive = (isPlus && activeOp == .add) ||
-                       (isMinus && activeOp == .subtract) ||
-                       (isMultiplyDivide && (activeOp == .multiply || activeOp == .divide))
-
         Button {
             handleTap(key)
         } label: {
@@ -1323,27 +1371,27 @@ private struct TransactionNumberKeyboard: View {
                 } else if isMultiplyDivide {
                     HStack(spacing: 4) {
                         Text("×")
-                            .font(.system(size: 22, weight: activeOp == .multiply ? .bold : .medium))
-                            .foregroundStyle(activeOp == .multiply ? accent : Color(hex: "35404B"))
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(Color(hex: "35404B"))
                         Text("÷")
-                            .font(.system(size: 22, weight: activeOp == .divide ? .bold : .medium))
-                            .foregroundStyle(activeOp == .divide ? accent : Color(hex: "35404B"))
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(Color(hex: "35404B"))
                     }
                 } else {
                     Text(key)
                         .font(.system(size: 24, weight: isOperator ? .semibold : .regular))
-                        .foregroundStyle(isActive ? accent : Color(hex: "35404B"))
+                        .foregroundStyle(Color(hex: "35404B"))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isActionKey ? accent : (isActive ? accent.opacity(0.12) : .white))
+                    .fill(isActionKey ? accent : .white)
                     .shadow(color: isActionKey ? Color.clear : Color.black.opacity(0.04), radius: 1, x: 0, y: 1)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(isActive ? accent : Color(hex: "E5E7EB"), lineWidth: isActive ? 1.5 : 0.8)
+                    .stroke(Color(hex: "E5E7EB"), lineWidth: 0.8)
             )
         }
         .buttonStyle(.tactile)
