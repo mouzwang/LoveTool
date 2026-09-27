@@ -8,7 +8,6 @@ enum ICostMigrationImportResult: Equatable {
     case alreadyImported
 }
 
-@MainActor
 enum ICostMigrationImporter {
     static let archiveFileName = "icost-migration-v1.json"
 

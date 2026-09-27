@@ -384,4 +384,57 @@ final class TransactionWriterTests: XCTestCase {
         XCTAssertEqual(account.name, "招行信用卡")
         XCTAssertTrue(account.systemSymbol.hasPrefix("bank-"))
     }
+
+    func testZeroAmountTransactionExpenseAndIncome() throws {
+        let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: Schema(versionedSchema: LedgerSchemaV3.self), configurations: configuration)
+        let context = container.mainContext
+        let ledger = Ledger(name: "测试账本", currencyCode: "CNY")
+        let account = Account(name: "零钱包", kind: .cash, typeName: "现金", systemSymbol: "wallet.pass", colorHex: "F6B51F", openingBalanceMinor: 10_000, ledger: ledger)
+        context.insert(ledger)
+        context.insert(account)
+
+        // 1. 创建金额为 0 的支出流水
+        let zeroExpense = try TransactionWriter.save(
+            draft: TransactionDraft(
+                kind: .expense,
+                amountMinor: 0,
+                categoryName: "餐饮",
+                categorySourceIdentifier: nil,
+                note: "0元试吃",
+                occurredAt: .now,
+                sourceAccount: account,
+                destinationAccount: nil,
+                ledger: ledger
+            ),
+            in: context
+        )
+
+        XCTAssertEqual(zeroExpense.amountMinor, 0)
+        XCTAssertEqual(zeroExpense.postings.count, 1)
+        XCTAssertEqual(zeroExpense.postings.first?.amountMinor, 0)
+        XCTAssertEqual(account.currentBalanceMinor, 10_000)
+
+        // 2. 创建金额为 0 的收入流水
+        let zeroIncome = try TransactionWriter.save(
+            draft: TransactionDraft(
+                kind: .income,
+                amountMinor: 0,
+                categoryName: "奖金",
+                categorySourceIdentifier: nil,
+                note: "0元利息",
+                occurredAt: .now,
+                sourceAccount: account,
+                destinationAccount: nil,
+                ledger: ledger
+            ),
+            in: context
+        )
+
+        XCTAssertEqual(zeroIncome.amountMinor, 0)
+        XCTAssertEqual(zeroIncome.postings.count, 1)
+        XCTAssertEqual(zeroIncome.postings.first?.amountMinor, 0)
+        XCTAssertEqual(account.currentBalanceMinor, 10_000)
+    }
+
 }

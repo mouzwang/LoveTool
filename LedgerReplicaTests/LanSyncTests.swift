@@ -178,6 +178,46 @@ final class LanSyncTests: XCTestCase {
         XCTAssertEqual(try ChangeJournal.events(after: 0, in: store.context).count, 2)
     }
 
+    func testBackfillIsTypedIdempotentAndUsesContinuousClocks() async throws {
+        let store = try makeStore()
+        let sharedID = UUID()
+        let ledger = Ledger(id: sharedID, name: "补齐账本", currencyCode: "CNY")
+        let account = Account(
+            id: sharedID,
+            name: "同 ID 账户",
+            kind: .cash,
+            typeName: "现金",
+            systemSymbol: "wallet.pass",
+            colorHex: "F6B51F",
+            ledger: ledger
+        )
+        store.context.insert(ledger)
+        store.context.insert(account)
+        try store.context.save()
+
+        let inserted = try await ChangeJournal.backfillMissing(
+            in: store.context,
+            deviceID: store.deviceID,
+            batchSize: 1,
+            betweenBatches: { await Task.yield() }
+        )
+
+        XCTAssertEqual(inserted, 2, "相同 UUID 的账本和账户必须按实体类型分别补齐")
+        let events = try store.context.fetch(
+            FetchDescriptor<ChangeEvent>(sortBy: [SortDescriptor(\ChangeEvent.logicalClock)])
+        )
+        XCTAssertEqual(events.map(\.entityType), [.ledger, .account])
+        XCTAssertEqual(events.map(\.logicalClock), Array(events.first!.logicalClock...(events.first!.logicalClock + 1)))
+
+        let secondPass = try await ChangeJournal.backfillMissing(
+            in: store.context,
+            deviceID: store.deviceID,
+            batchSize: 1
+        )
+        XCTAssertEqual(secondPass, 0)
+        XCTAssertEqual(try store.context.fetchCount(FetchDescriptor<ChangeEvent>()), 2)
+    }
+
     private struct Store {
         var container: ModelContainer
         var context: ModelContext

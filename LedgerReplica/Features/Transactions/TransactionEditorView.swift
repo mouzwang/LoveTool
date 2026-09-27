@@ -69,7 +69,9 @@ enum TransactionMetadataStore {
         "96EFF76F-CAA4-4B52-B212-6A781916FFC6": "扬州旅游",
         "0FAF8584-C9FF-42B8-B0E3-C8A0854D09E0": "三亚购物"
     ]
-    private static var refundIndex: [UUID: Int64]? = nil
+    static let refundIndexDidChange = Notification.Name("TransactionMetadataStore.refundIndexDidChange")
+    private static let refundIndexLock = NSLock()
+    private static var refundIndex: [UUID: Int64]?
 
     static func load(for entry: LedgerEntry) -> TransactionMetadata {
         if let stored = load(for: entry.id) { return stored }
@@ -110,7 +112,7 @@ enum TransactionMetadataStore {
         for path in previous?.imagePaths ?? [] where !retained.contains(path) {
             removeImage(at: path)
         }
-        refundIndex = nil
+        invalidateRefundIndex()
         return normalized
     }
 
@@ -125,7 +127,7 @@ enum TransactionMetadataStore {
             .appendingPathComponent("Attachments", isDirectory: true)
             .appendingPathComponent(entryID.uuidString, isDirectory: true)
         try? FileManager.default.removeItem(at: directory)
-        refundIndex = nil
+        invalidateRefundIndex()
     }
 
     static func stageImage(_ data: Data) throws -> String {
@@ -156,12 +158,10 @@ enum TransactionMetadataStore {
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    private static func loadRefundIndexIfNeeded() -> [UUID: Int64] {
-        if let index = refundIndex { return index }
+    private static func buildRefundIndex() -> [UUID: Int64] {
         var map: [UUID: Int64] = [:]
         guard let recordsDirectory = try? baseDirectory().appendingPathComponent(recordsDirectoryName, isDirectory: true),
               let urls = try? FileManager.default.contentsOfDirectory(at: recordsDirectory, includingPropertiesForKeys: nil) else {
-            refundIndex = [:]
             return [:]
         }
         for url in urls where url.pathExtension.lowercased() == "json" {
@@ -169,12 +169,36 @@ enum TransactionMetadataStore {
                   let relatedID = metadata.relatedEntryID else { continue }
             map[relatedID, default: 0] += max(0, metadata.relatedAmountMinor ?? 0)
         }
-        refundIndex = map
         return map
     }
 
+    static func prepareRefundIndex(force: Bool = false) async {
+        refundIndexLock.lock()
+        let isReady = refundIndex != nil
+        refundIndexLock.unlock()
+        if isReady && !force { return }
+
+        let map = await Task.detached(priority: .utility) { buildRefundIndex() }.value
+        refundIndexLock.lock()
+        refundIndex = map
+        refundIndexLock.unlock()
+        await MainActor.run {
+            NotificationCenter.default.post(name: refundIndexDidChange, object: nil)
+        }
+    }
+
     static func refundedMinor(for entryID: UUID) -> Int64 {
-        loadRefundIndexIfNeeded()[entryID] ?? 0
+        refundIndexLock.lock()
+        let value = refundIndex?[entryID] ?? 0
+        refundIndexLock.unlock()
+        return value
+    }
+
+    private static func invalidateRefundIndex() {
+        refundIndexLock.lock()
+        refundIndex = nil
+        refundIndexLock.unlock()
+        Task { await prepareRefundIndex(force: true) }
     }
 
     static func storedEntryIDs() -> Set<UUID> {
@@ -356,6 +380,7 @@ struct TransactionEditorContent: View {
             let sourcePosting: Posting? = seed.postings.first(where: { $0.amountMinor < 0 })
                 ?? seed.postings.first
             let destinationPosting: Posting? = seed.postings.first(where: { $0.amountMinor > 0 })
+                ?? (seed.postings.count >= 2 ? seed.postings[1] : nil)
             sourceAccountID = sourcePosting?.account?.id
             destinationAccountID = seed.kind == .transfer ? destinationPosting?.account?.id : nil
         } else {
@@ -364,7 +389,8 @@ struct TransactionEditorContent: View {
         }
         _kind = State(initialValue: seed?.kind ?? .expense)
         _amountInput = State(initialValue: TransactionAmountInput(
-            amount: seed.map { MoneyValue.decimalString($0.originalAmountMinor ?? $0.amountMinor) } ?? ""
+            amount: seed.map { MoneyValue.decimalString($0.originalAmountMinor ?? $0.amountMinor) } ?? "",
+            isInitialEdit: entry != nil
         ))
         _categoryName = State(initialValue: seed?.categoryName ?? "餐饮")
         _categorySourceIdentifier = State(initialValue: seed?.categorySourceIdentifier)
@@ -389,7 +415,7 @@ struct TransactionEditorContent: View {
     }
 
     private var selectedLedgerID: UUID? {
-        selectedAccount?.ledgerID ?? entry?.ledger?.id ?? catalog.ledgers.first?.id
+        selectedAccount?.ledgerID ?? entry?.ledger?.id ?? ActiveLedgerManager.shared.activeLedgerID ?? catalog.ledgers.first?.id
     }
 
     private var visibleCategories: [TransactionCategorySnapshot] {
@@ -478,7 +504,12 @@ struct TransactionEditorContent: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .background(AppTheme.canvas)
             .toolbar(.hidden, for: .navigationBar)
-            .onAppear(perform: applyDefaults)
+            .onAppear {
+                applyDefaults()
+                if entry == nil, template == nil, onDismiss != nil {
+                    PerformanceTrace.endComposerOpen()
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification), perform: updateKeyboardHeight)
             .onDisappear {
                 metadata.imagePaths.filter { $0.hasPrefix("Temporary/") }.forEach(TransactionMetadataStore.removeImage)
@@ -773,12 +804,12 @@ struct TransactionEditorContent: View {
         guard !isSaving else { return }
         isSaving = true
         defer { isSaving = false }
-        guard let minorUnits = amountInput.resolvedAmountMinor(), minorUnits != 0 else {
-            validationMessage = "请输入非 0 的金额"
+        guard let minorUnits = amountInput.resolvedAmountMinor(), minorUnits >= 0 else {
+            validationMessage = "请输入有效金额"
             return
         }
         let discountMinor = kind == .transfer ? 0 : max(0, metadata.discountMinor ?? 0)
-        if minorUnits > 0 {
+        if minorUnits >= 0 {
             guard discountMinor <= minorUnits else {
                 validationMessage = "优惠金额不能大于原价"
                 return
@@ -803,6 +834,9 @@ struct TransactionEditorContent: View {
 
         do {
             let destination = destinationAccountID.flatMap(liveAccount(id:))
+            let activeLedger = ActiveLedgerManager.shared.activeLedgerID.flatMap(liveLedger(id:))
+            let fallbackLedger = liveLedger(id: selectedLedgerID) ?? liveLedger(id: catalog.ledgers.first?.id)
+            let chosenLedger = (entry != nil ? entry?.ledger : nil) ?? activeLedger ?? source.ledger ?? fallbackLedger
             let savedEntry = try TransactionWriter.save(
                 draft: TransactionDraft(
                     kind: kind,
@@ -816,7 +850,7 @@ struct TransactionEditorContent: View {
                     sourceAccount: source,
                     destinationAccount: destination,
                     transferFeeMinor: kind == .transfer ? metadata.feeMinor : nil,
-                    ledger: source.ledger ?? liveLedger(id: catalog.ledgers.first?.id)
+                    ledger: chosenLedger
                 ),
                 editing: entry,
                 in: modelContext
@@ -874,6 +908,7 @@ enum ArithmeticOperation: String, CaseIterable {
 @Observable
 final class TransactionAmountInput {
     var amount: String
+    var isInitialEditState: Bool = false
     private(set) var currentOperand: String = ""
     private(set) var formulaDisplay: String = ""
     private(set) var tokens: [ExpressionToken] = []
@@ -893,12 +928,13 @@ final class TransactionAmountInput {
         return formatter
     }()
 
-    init(amount: String) {
+    init(amount: String, isInitialEdit: Bool = false) {
         self.amount = amount
         self.currentOperand = amount
         self.formulaDisplay = ""
         self.tokens = []
         self.shouldResetOnNextDigit = false
+        self.isInitialEditState = isInitialEdit && !amount.isEmpty
     }
 
     func handle(_ key: String) {
@@ -944,6 +980,7 @@ final class TransactionAmountInput {
             tokens = []
             formulaDisplay = ""
             shouldResetOnNextDigit = true
+            isInitialEditState = false
         }
     }
 
@@ -951,6 +988,7 @@ final class TransactionAmountInput {
         tokens = []
         formulaDisplay = ""
         shouldResetOnNextDigit = false
+        isInitialEditState = false
         amount = currentOperand
     }
 
@@ -960,6 +998,7 @@ final class TransactionAmountInput {
         formulaDisplay = ""
         amount = "0"
         shouldResetOnNextDigit = false
+        isInitialEditState = false
     }
 
     func reset() {
@@ -968,10 +1007,12 @@ final class TransactionAmountInput {
         formulaDisplay = ""
         amount = ""
         shouldResetOnNextDigit = false
+        isInitialEditState = false
     }
 
     func toggleSign() {
         shouldResetOnNextDigit = false
+        isInitialEditState = false
         if currentOperand.hasPrefix("-") {
             currentOperand.removeFirst()
             if currentOperand.isEmpty { currentOperand = "0" }
@@ -984,8 +1025,9 @@ final class TransactionAmountInput {
     }
 
     private func appendDigit(_ digit: String) {
-        if shouldResetOnNextDigit {
+        if isInitialEditState || shouldResetOnNextDigit {
             currentOperand = ""
+            isInitialEditState = false
             shouldResetOnNextDigit = false
         }
 
@@ -1003,8 +1045,9 @@ final class TransactionAmountInput {
     }
 
     private func appendDecimalPoint() {
-        if shouldResetOnNextDigit {
+        if isInitialEditState || shouldResetOnNextDigit {
             currentOperand = ""
+            isInitialEditState = false
             shouldResetOnNextDigit = false
         }
 
@@ -1020,6 +1063,7 @@ final class TransactionAmountInput {
 
     private func handleMinus() {
         shouldResetOnNextDigit = false
+        isInitialEditState = false
 
         // 如果当前未开始算式，且当前输入为空、0 或负号，单按 - 直接开启负数录入
         if tokens.isEmpty && (currentOperand.isEmpty || currentOperand == "0" || currentOperand == "0.00" || currentOperand == "-") {
@@ -1033,6 +1077,7 @@ final class TransactionAmountInput {
 
     private func handleMultiplyDivide() {
         shouldResetOnNextDigit = false
+        isInitialEditState = false
 
         if currentOperand.isEmpty, case .op(let currentOp) = tokens.last {
             if currentOp == .multiply {
@@ -1050,6 +1095,7 @@ final class TransactionAmountInput {
 
     private func pushOperator(_ op: ArithmeticOperation) {
         shouldResetOnNextDigit = false
+        isInitialEditState = false
 
         if currentOperand.isEmpty {
             // 如果刚输入完上一个运算符，连续点击运算符则直接替换
@@ -1077,6 +1123,11 @@ final class TransactionAmountInput {
     }
 
     private func delete() {
+        if isInitialEditState {
+            isInitialEditState = false
+            clearAll()
+            return
+        }
         shouldResetOnNextDigit = false
 
         if !currentOperand.isEmpty {
@@ -1242,11 +1293,23 @@ private struct TransactionAmountPanel: View {
                     .accessibilityIdentifier("transaction-formula-display")
             }
 
-            HStack(spacing: 2) {
+            HStack(spacing: 4) {
                 Text("¥")
                 TextField("0.00", text: $input.amount)
                     .disabled(true)
                     .accessibilityIdentifier("transaction-amount-field")
+
+                if !input.amount.isEmpty && input.amount != "0" {
+                    Button {
+                        input.clearAll()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundStyle(Color(hex: "C4C5C8"))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("transaction-amount-clear-button")
+                }
             }
             .font(.custom("DINAlternate-Bold", size: 34, relativeTo: .title))
             .monospacedDigit()
@@ -2156,7 +2219,6 @@ struct TransactionDraft {
     }
 }
 
-@MainActor
 enum TransactionWriter {
     @discardableResult
     static func save(

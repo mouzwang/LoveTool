@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 
 struct AIAssistantConfiguration {
     var apiBaseURL: String
@@ -122,20 +123,219 @@ struct AITransactionSnapshot: Identifiable, Equatable {
     }
 }
 
+struct AIThinkingProcess: Equatable {
+    var rawText: String = ""
+    var summary: String = ""
+    var isFinished: Bool = false
+    var isCollapsed: Bool = true
+
+    static func makeSummary(from text: String) -> String {
+        let clean = text.replacingOccurrences(of: "<think>", with: "")
+            .replacingOccurrences(of: "</think>", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return "正在思考…" }
+        let lines = clean.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        if let lastLine = lines.last {
+            let maxLen = 45
+            if lastLine.count > maxLen {
+                return String(lastLine.prefix(maxLen)) + "…"
+            }
+            return lastLine
+        }
+        return "正在思考…"
+    }
+}
+
 enum AIChatEntry: Identifiable {
     case userMessage(id: UUID, text: String)
-    case assistantMessage(id: UUID, text: String)
+    case assistantMessage(id: UUID, text: String, thinking: AIThinkingProcess? = nil, options: [String] = [])
     case transactionCard(id: UUID, snapshot: AITransactionSnapshot, action: AITransactionCardAction)
+    case batchTransactionCard(id: UUID, snapshots: [AITransactionSnapshot], action: AITransactionCardAction, isExpanded: Bool = false)
     case statusMessage(id: UUID, text: String)
     case errorMessage(id: UUID, text: String)
 
     var id: UUID {
         switch self {
-        case .userMessage(let id, _), .assistantMessage(let id, _),
-             .transactionCard(let id, _, _), .statusMessage(let id, _),
+        case .userMessage(let id, _),
+             .assistantMessage(let id, _, _, _),
+             .transactionCard(let id, _, _),
+             .batchTransactionCard(let id, _, _, _),
+             .statusMessage(let id, _),
              .errorMessage(let id, _):
             id
         }
+    }
+}
+
+enum AIClarificationKind: String, Codable, Equatable {
+    case none
+    case account
+    case category
+}
+
+@MainActor
+enum AIOptionExtractor {
+    static func extract(from text: String, context: ModelContext) -> [String] {
+        var options: [String] = []
+
+        // 1. Bracketed options: [微信支付 | 支付宝 | 现金] or [微信支付, 支付宝]
+        if let bracketRegex = try? NSRegularExpression(pattern: "\\[([^\\]]+)\\]") {
+            let nsText = text as NSString
+            let matches = bracketRegex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
+            for match in matches {
+                let inner = nsText.substring(with: match.range(at: 1))
+                let parts = inner.components(separatedBy: CharacterSet(charactersIn: "|/、,"))
+                for part in parts {
+                    let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty && trimmed.count <= 16 && !options.contains(trimmed) {
+                        options.append(trimmed)
+                    }
+                }
+            }
+        }
+        if !options.isEmpty { return Array(options.prefix(4)) }
+
+        // 2. Account query heuristic: explicit account names mentioned or generic account question
+        let accounts = (try? context.fetch(FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
+        let selectable = accounts.filter { !$0.isArchived && $0.isSelectable }
+        for account in selectable {
+            if text.localizedCaseInsensitiveContains(account.name) && !options.contains(account.name) {
+                options.append(account.name)
+            }
+        }
+        if !options.isEmpty { return Array(options.prefix(4)) }
+
+        let askingAccount = text.contains("账户") || text.contains("哪个卡") || text.contains("哪张卡") ||
+                            text.contains("支付") || text.contains("付款") || text.contains("扣款") ||
+                            text.contains("钱包")
+        if askingAccount {
+            let ranked = rankAccountsByUsage(accounts: selectable, context: context)
+            options = Array(ranked.prefix(3).map(\.name))
+            if !options.isEmpty { return Array(options.prefix(4)) }
+        }
+
+        // 3. Category query heuristic: explicit category names mentioned or generic category question
+        let categories = (try? context.fetch(FetchDescriptor<LedgerCategory>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
+        let unarchived = categories.filter { !$0.isArchived }
+        for category in unarchived {
+            if text.localizedCaseInsensitiveContains(category.name) && !options.contains(category.name) {
+                options.append(category.name)
+            }
+        }
+        if !options.isEmpty { return Array(options.prefix(4)) }
+
+        let askingCategory = text.contains("分类") || text.contains("哪个类型") || text.contains("属于") || text.contains("类目")
+        if askingCategory {
+            let ranked = rankCategoriesByUsage(categories: unarchived, context: context)
+            options = Array(ranked.prefix(3).map(\.name))
+            if !options.isEmpty { return Array(options.prefix(4)) }
+        }
+
+        return []
+    }
+
+    static func rankAccountsByUsage(accounts: [Account], context: ModelContext) -> [Account] {
+        var descriptor = FetchDescriptor<LedgerEntry>(sortBy: [SortDescriptor(\.occurredAt, order: .reverse)])
+        descriptor.fetchLimit = 100
+        let recentEntries = (try? context.fetch(descriptor)) ?? []
+
+        var usageCount: [String: Int] = [:]
+        var recencyIndex: [String: Int] = [:]
+        var usageCountByID: [UUID: Int] = [:]
+        var recencyIndexByID: [UUID: Int] = [:]
+
+        for (idx, entry) in recentEntries.enumerated() {
+            if let accountName = entry.accountDisplayText, !accountName.isEmpty {
+                usageCount[accountName, default: 0] += 1
+                if recencyIndex[accountName] == nil {
+                    recencyIndex[accountName] = idx
+                }
+            }
+            for posting in entry.postings {
+                if let accountID = posting.accountIdentifier ?? posting.account?.id {
+                    usageCountByID[accountID, default: 0] += 1
+                    if recencyIndexByID[accountID] == nil {
+                        recencyIndexByID[accountID] = idx
+                    }
+                }
+            }
+        }
+
+        return accounts.sorted { a, b in
+            let countA = max(usageCount[a.name, default: 0], usageCountByID[a.id, default: 0])
+            let countB = max(usageCount[b.name, default: 0], usageCountByID[b.id, default: 0])
+            if countA != countB {
+                return countA > countB
+            }
+            let recA = min(recencyIndex[a.name] ?? 999, recencyIndexByID[a.id] ?? 999)
+            let recB = min(recencyIndex[b.name] ?? 999, recencyIndexByID[b.id] ?? 999)
+            if recA != recB {
+                return recA < recB
+            }
+            return a.sortOrder < b.sortOrder
+        }
+    }
+
+    static func rankCategoriesByUsage(categories: [LedgerCategory], context: ModelContext) -> [LedgerCategory] {
+        var descriptor = FetchDescriptor<LedgerEntry>(sortBy: [SortDescriptor(\.occurredAt, order: .reverse)])
+        descriptor.fetchLimit = 100
+        let recentEntries = (try? context.fetch(descriptor)) ?? []
+
+        var usageCount: [String: Int] = [:]
+        var recencyIndex: [String: Int] = [:]
+
+        for (idx, entry) in recentEntries.enumerated() {
+            if !entry.categoryName.isEmpty {
+                usageCount[entry.categoryName, default: 0] += 1
+                if recencyIndex[entry.categoryName] == nil {
+                    recencyIndex[entry.categoryName] = idx
+                }
+            }
+        }
+
+        return categories.sorted { a, b in
+            let countA = usageCount[a.name, default: 0]
+            let countB = usageCount[b.name, default: 0]
+            if countA != countB {
+                return countA > countB
+            }
+            let recA = recencyIndex[a.name] ?? 999
+            let recB = recencyIndex[b.name] ?? 999
+            if recA != recB {
+                return recA < recB
+            }
+            return a.sortOrder < b.sortOrder
+        }
+    }
+
+    static func detectClarificationKind(text: String, options: [String], context: ModelContext) -> AIClarificationKind {
+        let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
+        let selectableAccountNames = Set(accounts.filter { !$0.isArchived && $0.isSelectable }.map(\.name))
+        if options.contains(where: { selectableAccountNames.contains($0) }) {
+            return .account
+        }
+
+        let categories = (try? context.fetch(FetchDescriptor<LedgerCategory>())) ?? []
+        let categoryNames = Set(categories.filter { !$0.isArchived }.map(\.name))
+        if options.contains(where: { categoryNames.contains($0) }) {
+            return .category
+        }
+
+        let askingAccount = text.contains("账户") || text.contains("哪个卡") || text.contains("哪张卡") ||
+                            text.contains("支付") || text.contains("付款") || text.contains("扣款") ||
+                            text.contains("钱包")
+        if askingAccount {
+            return .account
+        }
+
+        let askingCategory = text.contains("分类") || text.contains("哪个类型") || text.contains("属于") || text.contains("类目")
+        if askingCategory {
+            return .category
+        }
+
+        return .none
     }
 }
 

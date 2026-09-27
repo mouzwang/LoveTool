@@ -1,67 +1,38 @@
 import SwiftData
 import SwiftUI
 
-private struct LedgerHomeScrollOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
 struct LedgerHomeView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(ActiveLedgerManager.self) private var ledgerManager
     @Environment(RowSwipeController.self) private var swipeController
+    @Environment(SyncEngine.self) private var syncEngine
     @State private var month = Date()
     @State private var path = NavigationPath()
     @State private var isSearchActive = false
     @State private var searchText = ""
+    @State private var showsLedgerSwitcher = false
+    @State private var showsLedgerManagement = false
+    @State private var scrollIdleTask: Task<Void, Never>?
     let onAdd: () -> Void
     let onNavigationDepthChanged: (Bool) -> Void
-    var onScrollStateChanged: ((Bool) -> Void)? = nil
-
-    @State private var isScrolling = false
-    @State private var scrollTask: Task<Void, Never>? = nil
-    @State private var lastScrollOffset: CGFloat = 0
 
     init(
         onAdd: @escaping () -> Void,
-        onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in },
-        onScrollStateChanged: ((Bool) -> Void)? = nil
+        onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in }
     ) {
         self.onAdd = onAdd
         self.onNavigationDepthChanged = onNavigationDepthChanged
-        self.onScrollStateChanged = onScrollStateChanged
-    }
-
-    private func markScrolling() {
-        if !isScrolling {
-            isScrolling = true
-            onScrollStateChanged?(true)
-        }
-        scheduleRestore()
-    }
-
-    private func handleScroll(offset: CGFloat) {
-        guard abs(offset - lastScrollOffset) > 1 else { return }
-        lastScrollOffset = offset
-        markScrolling()
-    }
-
-    private func scheduleRestore() {
-        scrollTask?.cancel()
-        scrollTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            isScrolling = false
-            onScrollStateChanged?(false)
-        }
     }
 
     var body: some View {
+        let activeLedger = ledgerManager.activeLedger(in: modelContext)
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Button(action: {}) {
+                        Button(action: {
+                            showsLedgerSwitcher = true
+                        }) {
                             Image(systemName: "arrow.left.arrow.right")
                                 .frame(width: 28, height: 28)
                         }
@@ -83,7 +54,13 @@ struct LedgerHomeView: View {
                             .accessibilityLabel(isSearchActive ? "收起搜索" : "搜索当月流水")
                             .accessibilityIdentifier("ledger_search_button")
 
-                            Button(action: {}) {
+                            Menu {
+                                NavigationLink {
+                                    RecurringRuleListView()
+                                } label: {
+                                    Label("周期记账", systemImage: "clock.arrow.2.circlepath")
+                                }
+                            } label: {
                                 Image(systemName: "ellipsis.circle.fill")
                                     .frame(width: 28, height: 28)
                             }
@@ -94,14 +71,6 @@ struct LedgerHomeView: View {
                     .frame(height: 28)
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(AppTheme.blue)
-                    .background(
-                        GeometryReader { proxy in
-                            Color.clear.preference(
-                                key: LedgerHomeScrollOffsetKey.self,
-                                value: proxy.frame(in: .named("LedgerHomeScroll")).minY
-                            )
-                        }
-                    )
 
                     if isSearchActive {
                         HStack(spacing: 10) {
@@ -138,13 +107,16 @@ struct LedgerHomeView: View {
                     }
 
                     HStack {
-                        Text("默认账本")
+                        Text(activeLedger.name)
                             .font(.system(size: 28, weight: .bold))
                             .accessibilityIdentifier("ledger_title")
                         Spacer()
                         NavigationLink {
                             SettingsView()
-                                .onAppear { swipeController.closeAll() }
+                                .onAppear {
+                                    swipeController.closeAll()
+                                    onNavigationDepthChanged(true)
+                                }
                         } label: {
                             Image(systemName: "person.circle")
                                 .font(.system(size: 32))
@@ -186,30 +158,56 @@ struct LedgerHomeView: View {
                         .background(.white, in: Capsule())
                     }
 
-                    LedgerMonthContent(month: month, searchText: isSearchActive ? searchText : "", onNavigationDepthChanged: onNavigationDepthChanged)
-                        .id(Calendar.current.dateInterval(of: .month, for: month)?.start)
+                    LedgerMonthContent(
+                        month: month,
+                        activeLedgerID: activeLedger.id,
+                        includesLegacyEntries: activeLedger.isDefault,
+                        searchText: isSearchActive ? searchText : "",
+                        onNavigationDepthChanged: onNavigationDepthChanged
+                    )
+                    .id("\(ledgerManager.activeLedgerID?.uuidString ?? "default")-\(Calendar.current.dateInterval(of: .month, for: month)?.start.timeIntervalSince1970 ?? 0)")
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
                 .padding(.bottom, 110)
             }
-            .coordinateSpace(name: "LedgerHomeScroll")
-            .onPreferenceChange(LedgerHomeScrollOffsetKey.self) { offset in
-                handleScroll(offset: offset)
-            }
+            .accessibilityIdentifier("ledger-scroll-view")
+            .background(AppTheme.canvas)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 2)
                     .onChanged { _ in
-                        markScrolling()
+                        scrollIdleTask?.cancel()
+                        syncEngine.setForegroundInteraction("ledger-scroll", active: true)
                     }
                     .onEnded { _ in
-                        scheduleRestore()
+                        scrollIdleTask?.cancel()
+                        scrollIdleTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(350))
+                            guard !Task.isCancelled else { return }
+                            syncEngine.setForegroundInteraction("ledger-scroll", active: false)
+                        }
                     }
             )
-            .background(AppTheme.canvas)
+            .sheet(isPresented: $showsLedgerSwitcher) {
+                LedgerSwitcherSheet(onManage: {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        showsLedgerManagement = true
+                    }
+                })
+            }
+            .sheet(isPresented: $showsLedgerManagement) {
+                NavigationStack {
+                    LedgerManagementView(isModal: true)
+                }
+            }
+            .onAppear { onNavigationDepthChanged(!path.isEmpty) }
             .toolbar(.hidden, for: .navigationBar)
             .onChange(of: path) { _, newPath in
                 onNavigationDepthChanged(!newPath.isEmpty)
+            }
+            .onDisappear {
+                scrollIdleTask?.cancel()
+                syncEngine.setForegroundInteraction("ledger-scroll", active: false)
             }
         }
     }
@@ -220,59 +218,87 @@ struct LedgerHomeView: View {
 }
 
 private struct LedgerMonthContent: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(ActiveLedgerManager.self) private var ledgerManager
     @Environment(RowSwipeController.self) private var swipeController
     @Query private var entries: [LedgerEntry]
     let month: Date
+    let activeLedgerID: UUID
+    let includesLegacyEntries: Bool
     let searchText: String
     let onNavigationDepthChanged: (Bool) -> Void
 
-    init(month: Date, searchText: String = "", onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in }) {
+    init(
+        month: Date,
+        activeLedgerID: UUID,
+        includesLegacyEntries: Bool,
+        searchText: String = "",
+        onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in }
+    ) {
         let interval = Calendar.current.dateInterval(of: .month, for: month)
         let start = interval?.start ?? month
         let end = interval?.end ?? month
         let confirmed = EntryStatus.confirmed.rawValue
-        _entries = Query(
-            filter: #Predicate<LedgerEntry> { entry in
-                entry.statusRaw == confirmed && entry.occurredAt >= start && entry.occurredAt < end
-            },
-            sort: [SortDescriptor(\LedgerEntry.occurredAt, order: .reverse)]
-        )
+        let ledgerID = activeLedgerID
+        if includesLegacyEntries {
+            _entries = Query(
+                filter: #Predicate<LedgerEntry> { entry in
+                    entry.statusRaw == confirmed
+                        && entry.occurredAt >= start
+                        && entry.occurredAt < end
+                        && (entry.ledger == nil || entry.ledger?.id == ledgerID)
+                },
+                sort: [SortDescriptor(\LedgerEntry.occurredAt, order: .reverse)]
+            )
+        } else {
+            _entries = Query(
+                filter: #Predicate<LedgerEntry> { entry in
+                    entry.statusRaw == confirmed
+                        && entry.occurredAt >= start
+                        && entry.occurredAt < end
+                        && entry.ledger?.id == ledgerID
+                },
+                sort: [SortDescriptor(\LedgerEntry.occurredAt, order: .reverse)]
+            )
+        }
         self.month = month
+        self.activeLedgerID = activeLedgerID
+        self.includesLegacyEntries = includesLegacyEntries
         self.searchText = searchText
         self.onNavigationDepthChanged = onNavigationDepthChanged
     }
 
-    private var filteredEntries: [LedgerEntry] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return entries }
-        return entries.filter { entry in
-            if entry.categoryName.localizedCaseInsensitiveContains(query) { return true }
-            if entry.note.localizedCaseInsensitiveContains(query) { return true }
-            if let account = entry.accountDisplayText, account.localizedCaseInsensitiveContains(query) { return true }
-            if entry.postings.contains(where: { $0.account?.name.localizedCaseInsensitiveContains(query) == true }) { return true }
-            let raw = String(Double(entry.amountMinor) / 100.0)
-            if raw.contains(query) { return true }
-            let intPart = String(entry.amountMinor / 100)
-            if intPart.contains(query) { return true }
-            return false
-        }
-    }
-
-    private var summary: LedgerMonthSummary {
-        LedgerMath.monthSummary(entries: entries, containing: entries.first?.occurredAt ?? .now)
+    private var currentLedger: Ledger {
+        ledgerManager.activeLedger(in: modelContext)
     }
 
     var body: some View {
+        let active = currentLedger
+        let currentScopedEntries = entries
+
         if !searchText.isEmpty {
+            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let filtered: [LedgerEntry] = currentScopedEntries.filter { entry in
+                if entry.categoryName.localizedCaseInsensitiveContains(query) { return true }
+                if entry.note.localizedCaseInsensitiveContains(query) { return true }
+                if let account = entry.accountDisplayText, account.localizedCaseInsensitiveContains(query) { return true }
+                if entry.postings.contains(where: { $0.account?.name.localizedCaseInsensitiveContains(query) == true }) { return true }
+                let raw = String(Double(entry.amountMinor) / 100.0)
+                if raw.contains(query) { return true }
+                let intPart = String(entry.amountMinor / 100)
+                if intPart.contains(query) { return true }
+                return false
+            }
+
             HStack {
-                Text("\(month, format: .dateTime.month())搜索 · 找到 \(filteredEntries.count) 条")
+                Text("\(month, format: .dateTime.month())搜索 · 找到 \(filtered.count) 条")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(AppTheme.secondaryText)
                 Spacer()
             }
             .padding(.horizontal, 4)
 
-            if filteredEntries.isEmpty {
+            if filtered.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 36))
@@ -284,25 +310,26 @@ private struct LedgerMonthContent: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 60)
             } else {
-                TransactionRows(entries: filteredEntries, onNavigationDepthChanged: onNavigationDepthChanged)
+                TransactionRows(entries: filtered, onNavigationDepthChanged: onNavigationDepthChanged)
             }
         } else {
+            let summary = LedgerMath.monthSummary(entries: currentScopedEntries, containing: month)
             NavigationLink {
-                TransactionListView(entries: entries.filter { $0.kind == .expense })
+                TransactionListView(entries: currentScopedEntries.filter { $0.kind == .expense })
                     .onAppear { swipeController.closeAll() }
             } label: {
                 SummaryCard(
                     title: "总支出",
-                    value: MoneyValue.formatted(summary.expenseMinor),
-                    firstFooter: "总收入 \(MoneyValue.formatted(summary.incomeMinor))",
-                    secondFooter: "月结余 \(MoneyValue.formatted(summary.balanceMinor))",
+                    value: MoneyValue.formatted(summary.expenseMinor, currencyCode: active.currencyCode),
+                    firstFooter: "总收入 \(MoneyValue.formatted(summary.incomeMinor, currencyCode: active.currencyCode))",
+                    secondFooter: "月结余 \(MoneyValue.formatted(summary.balanceMinor, currencyCode: active.currencyCode))",
                     showsPager: true
                 )
             }
             .buttonStyle(.tactile)
             .accessibilityLabel("查看本月支出明细")
 
-            if entries.isEmpty {
+            if currentScopedEntries.isEmpty {
                 Text("本月暂无数据")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Color(hex: "D5D5D7"))
@@ -310,40 +337,100 @@ private struct LedgerMonthContent: View {
                     .padding(.top, 84)
                     .accessibilityIdentifier("ledger-empty-state")
             } else {
-                TransactionRows(entries: entries, onNavigationDepthChanged: onNavigationDepthChanged)
+                TransactionRows(entries: currentScopedEntries, onNavigationDepthChanged: onNavigationDepthChanged)
             }
         }
     }
 }
 
+struct TransactionDayGroup: Identifiable {
+    let date: Date
+    let entries: [LedgerEntry]
+    let summaryText: String
+    var id: Date { date }
+}
+
+enum TransactionListItem: Identifiable {
+    enum ID: Hashable {
+        case dayHeader(Date)
+        case entry(UUID)
+        case daySpacing(Date)
+    }
+
+    case dayHeader(TransactionDayGroup)
+    case entry(LedgerEntry, isLastInDay: Bool)
+    case daySpacing(Date)
+
+    var id: ID {
+        switch self {
+        case .dayHeader(let group): .dayHeader(group.date)
+        case .entry(let entry, _): .entry(entry.id)
+        case .daySpacing(let date): .daySpacing(date)
+        }
+    }
+}
+
+struct LedgerMonthProjection {
+    let dayGroups: [TransactionDayGroup]
+    let items: [TransactionListItem]
+
+    init(entries: [LedgerEntry], calendar: Calendar = .current) {
+        PerformanceTrace.beginMonthProjection(count: entries.count)
+        let grouped = Dictionary(grouping: entries) { calendar.startOfDay(for: $0.occurredAt) }
+        dayGroups = grouped.map { date, dayEntries in
+            let sortedEntries = dayEntries.sorted { $0.occurredAt > $1.occurredAt }
+            let summary = LedgerMath.daySummary(entries: sortedEntries)
+            let summaryText = "支 \(MoneyValue.formatted(summary.expenseMinor))  收 \(MoneyValue.formatted(summary.incomeMinor))"
+            return TransactionDayGroup(date: date, entries: sortedEntries, summaryText: summaryText)
+        }.sorted { $0.date > $1.date }
+
+        var flattened: [TransactionListItem] = []
+        flattened.reserveCapacity(entries.count + dayGroups.count * 2)
+        for group in dayGroups {
+            flattened.append(.dayHeader(group))
+            for (index, entry) in group.entries.enumerated() {
+                flattened.append(.entry(entry, isLastInDay: index == group.entries.count - 1))
+            }
+            flattened.append(.daySpacing(group.date))
+        }
+        items = flattened
+        PerformanceTrace.endMonthProjection(count: flattened.count)
+    }
+}
+
 private struct TransactionRows: View {
+    @Environment(\.modelContext) private var modelContext
     @Environment(RowSwipeController.self) private var swipeController
     @State private var selectedEntry: LedgerEntry?
+    @State private var copyingEntry: LedgerEntry?
+    @State private var refundingEntry: LedgerEntry?
+    @State private var deletingEntry: LedgerEntry?
+    @State private var alertMessage: String?
+    @State private var refundIndexRevision = 0
+
     let entries: [LedgerEntry]
     let onNavigationDepthChanged: (Bool) -> Void
+    private let projection: LedgerMonthProjection
 
     init(entries: [LedgerEntry], onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in }) {
         self.entries = entries
         self.onNavigationDepthChanged = onNavigationDepthChanged
-    }
 
-    private var dayGroups: [(date: Date, entries: [LedgerEntry])] {
-        let calendar = Calendar.current
-        return Dictionary(grouping: entries) { calendar.startOfDay(for: $0.occurredAt) }
-            .map { (date: $0.key, entries: $0.value.sorted { $0.occurredAt > $1.occurredAt }) }
-            .sorted { $0.date > $1.date }
+        self.projection = LedgerMonthProjection(entries: entries)
     }
 
     var body: some View {
-        LazyVStack(spacing: 12) {
-            ForEach(dayGroups, id: \.date) { group in
-                VStack(spacing: 0) {
+        let _ = refundIndexRevision
+        LazyVStack(spacing: 0) {
+            ForEach(projection.items) { item in
+                switch item {
+                case .dayHeader(let group):
+                    VStack(spacing: 0) {
                     HStack {
                         Text(group.date, format: .dateTime.month().day().weekday())
                             .font(.system(size: 13, weight: .semibold))
                         Spacer()
-                        let summary = LedgerMath.daySummary(entries: group.entries)
-                        Text("支 \(MoneyValue.formatted(summary.expenseMinor))  收 \(MoneyValue.formatted(summary.incomeMinor))")
+                        Text(group.summaryText)
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
@@ -351,15 +438,43 @@ private struct TransactionRows: View {
                     .padding(.vertical, 10)
 
                     Divider()
-
-                    ForEach(group.entries) { entry in
-                        SwipeableTransactionRow(entry: entry) { selectedEntry = entry }
-                        if entry.id != group.entries.last?.id { Divider().padding(.leading, 54) }
                     }
+                    .background(.white)
+                    .clipShape(UnevenRoundedRectangle(
+                        topLeadingRadius: AppTheme.cardRadius,
+                        topTrailingRadius: AppTheme.cardRadius
+                    ))
+
+                case .entry(let entry, let isLastInDay):
+                    VStack(spacing: 0) {
+                        SwipeableTransactionRow(
+                            entry: entry,
+                            onOpen: { selectedEntry = entry },
+                            onCopy: { copyingEntry = entry },
+                            onRefund: {
+                                if entry.kind == .expense {
+                                    refundingEntry = entry
+                                } else {
+                                    alertMessage = entry.kind == .refund ? "退款记录不能再退款" : "只能对支出账单退款"
+                                }
+                            },
+                            onDelete: { deletingEntry = entry }
+                        )
+                        if !isLastInDay { Divider().padding(.leading, 54) }
+                    }
+                    .background(.white)
+                    .clipShape(UnevenRoundedRectangle(
+                        bottomLeadingRadius: isLastInDay ? AppTheme.cardRadius : 0,
+                        bottomTrailingRadius: isLastInDay ? AppTheme.cardRadius : 0
+                    ))
+
+                case .daySpacing:
+                    Color.clear.frame(height: 12)
                 }
-                .background(.white, in: RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous))
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: TransactionMetadataStore.refundIndexDidChange)) { _ in
+            refundIndexRevision &+= 1
         }
         .navigationDestination(item: $selectedEntry) { entry in
             TransactionDetailView(entry: entry)
@@ -368,21 +483,49 @@ private struct TransactionRows: View {
             if entry != nil { swipeController.closeAll() }
             onNavigationDepthChanged(entry != nil)
         }
+        .sheet(item: $copyingEntry) { entry in
+            TransactionEditorView(template: entry)
+        }
+        .sheet(item: $refundingEntry) { entry in
+            RefundEditorSheet(entry: entry) {}
+        }
+        .confirmationDialog("确定删除这笔流水？", isPresented: Binding(
+            get: { deletingEntry != nil },
+            set: { if !$0 { deletingEntry = nil } }
+        ), titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                if let entry = deletingEntry {
+                    do {
+                        try TransactionWriter.delete(entry, in: modelContext)
+                    } catch {
+                        alertMessage = error.localizedDescription
+                    }
+                    deletingEntry = nil
+                }
+            }
+            Button("取消", role: .cancel) { deletingEntry = nil }
+        } message: {
+            Text("删除后账户余额会同步恢复。")
+        }
+        .alert("提示", isPresented: Binding(
+            get: { alertMessage != nil },
+            set: { if !$0 { alertMessage = nil } }
+        )) {
+            Button("好", role: .cancel) { alertMessage = nil }
+        } message: {
+            Text(alertMessage ?? "")
+        }
     }
-
 }
 
 private struct SwipeableTransactionRow: View {
-    @Environment(\.modelContext) private var modelContext
     @State private var offset: CGFloat = 0
     @State private var isDragging = false
-    @State private var showsCopyEditor = false
-    @State private var showsRefund = false
-    @State private var showsDeleteConfirmation = false
-    @State private var refundUnavailableMessage: String?
-    @State private var errorMessage: String?
     let entry: LedgerEntry
     let onOpen: () -> Void
+    let onCopy: () -> Void
+    let onRefund: () -> Void
+    let onDelete: () -> Void
 
     private let actionWidth: CGFloat = 64
     private var maximumOffset: CGFloat { actionWidth * 3 }
@@ -392,20 +535,16 @@ private struct SwipeableTransactionRow: View {
             LedgerRowSwipeActions(
                 actionWidth: actionWidth,
                 onCopy: {
-                    showsCopyEditor = true
                     offset = 0
+                    onCopy()
                 },
                 onRefund: {
-                    if entry.kind == .expense {
-                        showsRefund = true
-                    } else {
-                        refundUnavailableMessage = entry.kind == .refund ? "退款记录不能再退款" : "只能对支出账单退款"
-                    }
                     offset = 0
+                    onRefund()
                 },
                 onDelete: {
-                    showsDeleteConfirmation = true
                     offset = 0
+                    onDelete()
                 }
             )
         } content: {
@@ -425,39 +564,10 @@ private struct SwipeableTransactionRow: View {
                 }
         }
         .clipped()
-        .sheet(isPresented: $showsCopyEditor) { TransactionEditorView(template: entry) }
-        .sheet(isPresented: $showsRefund) { RefundEditorSheet(entry: entry) {} }
-        .confirmationDialog("确定删除这笔流水？", isPresented: $showsDeleteConfirmation, titleVisibility: .visible) {
-            Button("删除", role: .destructive, action: deleteEntry)
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("删除后账户余额会同步恢复。")
-        }
-        .alert("无法退款", isPresented: Binding(
-            get: { refundUnavailableMessage != nil },
-            set: { if !$0 { refundUnavailableMessage = nil } }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(refundUnavailableMessage ?? "")
-        }
-        .alert("操作失败", isPresented: Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "")
-        }
     }
 
     private func close() {
         withAnimation(.snappy(duration: 0.18)) { offset = 0 }
-    }
-
-    private func deleteEntry() {
-        do { try TransactionWriter.delete(entry, in: modelContext) }
-        catch { errorMessage = error.localizedDescription }
     }
 
     private var transactionAccessibilityLabel: String {
@@ -501,7 +611,7 @@ struct TransactionRow: View {
                     Text(entry.categoryName.isEmpty ? entry.kind.title : entry.categoryName)
                         .font(.system(size: 16, weight: .semibold))
                     HStack(spacing: 4) {
-                        Text(entry.occurredAt.formatted(date: .omitted, time: .shortened))
+                        Text(LedgerRowFormatting.time.string(from: entry.occurredAt))
                             .fixedSize()
                         if !entry.note.isEmpty {
                             Text("· \(entry.note)")
@@ -554,6 +664,16 @@ struct TransactionRow: View {
         .padding(.vertical, 12)
         .contentShape(Rectangle())
     }
+}
+
+private enum LedgerRowFormatting {
+    static let time: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = .autoupdatingCurrent
+        formatter.timeStyle = .short
+        formatter.dateStyle = .none
+        return formatter
+    }()
 }
 
 private struct TransactionListView: View {

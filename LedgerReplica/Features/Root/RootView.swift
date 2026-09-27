@@ -1,54 +1,34 @@
 import SwiftData
 import SwiftUI
 
-struct RootView: View {
-    private enum Tab: Hashable {
-        case ledger
-        case assets
-        case statistics
-    }
+private enum RootTab: Hashable {
+    case ledger
+    case assets
+    case statistics
+}
 
+struct RootView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(TransactionCatalog.self) private var catalog
-    @Environment(TransactionComposer.self) private var composer
-    @State private var selectedTab: Tab = .ledger
+    @State private var selectedTab: RootTab = .ledger
     @State private var showsAccountCreation = false
     @State private var showsAIAssistant = false
     @State private var rowSwipeController = RowSwipeController()
+    @Environment(QuickEntryRouter.self) private var quickEntryRouter
     @State private var hidesBottomBar = false
     @State private var ledgerNavigated = false
-    @State private var aiSession = AIAssistantSession()
-    @State private var isLedgerScrolling = false
+    @State private var aiManager = AIAssistantConversationManager.shared
 
     var body: some View {
+        @Bindable var router = quickEntryRouter
         ZStack(alignment: .bottom) {
-            // Keep each root tab alive while switching between them, but do
-            // not embed the navigation stacks in TabView. TabView reserves a
-            // tab-container safe area even when its tab bar is hidden, and
-            // that reservation leaks into pushed account details.
-            ZStack {
-                LedgerHomeView(
-                    onAdd: {},
-                    onNavigationDepthChanged: { ledgerNavigated = $0 },
-                    onScrollStateChanged: { isLedgerScrolling = $0 }
-                )
-                    .opacity(selectedTab == .ledger ? 1 : 0)
-                    .allowsHitTesting(selectedTab == .ledger)
-                    .accessibilityHidden(selectedTab != .ledger)
-                AccountsView(
-                    onAdd: { showsAccountCreation = true },
-                    onNavigationDepthChanged: {
-                        hidesBottomBar = $0
-                    }
-                )
-                    .opacity(selectedTab == .assets ? 1 : 0)
-                    .allowsHitTesting(selectedTab == .assets)
-                    .accessibilityHidden(selectedTab != .assets)
-                StatisticsView()
-                    .opacity(selectedTab == .statistics ? 1 : 0)
-                    .allowsHitTesting(selectedTab == .statistics)
-                    .accessibilityHidden(selectedTab != .statistics)
-            }
+            RootTabContent(
+                selectedTab: selectedTab,
+                onAddAccount: { showsAccountCreation = true },
+                onLedgerNavigationChanged: { ledgerNavigated = $0 },
+                onAccountNavigationChanged: { hidesBottomBar = $0 }
+            )
 
             if showsTabBar {
                 HStack(spacing: 0) {
@@ -72,23 +52,12 @@ struct RootView: View {
                 .background(AppTheme.canvas)
             }
 
-            if transactionButtonVisible {
-                TransactionLauncherButton {
-                    composer.presentNew()
-                }
-                .opacity(isLedgerScrolling ? 0.15 : 1.0)
-                .scaleEffect(isLedgerScrolling ? 0.94 : 1.0)
-                .animation(.easeInOut(duration: 0.2), value: isLedgerScrolling)
-            }
-
-            if aiButtonVisible {
-                AIAssistantLauncherButton {
-                    showsAIAssistant = true
-                }
-                .opacity(isLedgerScrolling ? 0.15 : 1.0)
-                .scaleEffect(isLedgerScrolling ? 0.94 : 1.0)
-                .animation(.easeInOut(duration: 0.2), value: isLedgerScrolling)
-            }
+            RootFloatingActions(
+                selectedTab: selectedTab,
+                ledgerNavigated: ledgerNavigated,
+                showsAIAssistant: showsAIAssistant,
+                onShowAIAssistant: { showsAIAssistant = true }
+            )
 
             TransactionComposerHost()
         }
@@ -98,12 +67,28 @@ struct RootView: View {
             AccountCreationFlowView()
         }
         .sheet(isPresented: $showsAIAssistant) {
-            AIAssistantView(session: aiSession)
+            AIAssistantView(manager: aiManager)
+        }
+        .sheet(isPresented: $router.showQuickEntry, onDismiss: {
+            catalog.refresh(from: modelContext)
+        }) {
+            QuickEntrySheet()
         }
         .environment(rowSwipeController)
         .onChange(of: selectedTab) { _, _ in
             rowSwipeController.closeAll()
         }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                let container = modelContext.container
+                Task.detached(priority: .utility) {
+                    let context = ModelContext(container)
+                    context.autosaveEnabled = false
+                    try? RecurringRuleEngine.catchUp(in: context)
+                }
+            }
+        }
+        .onAppear { PerformanceTrace.markLaunchInteractive() }
     }
 
     private var showsTabBar: Bool {
@@ -112,12 +97,58 @@ struct RootView: View {
         !(selectedTab == .assets && hidesBottomBar) && !ledgerNavigated
     }
 
-    private var transactionButtonVisible: Bool {
+}
+
+/// Keeps the expensive tab trees outside the composer's observation scope.
+/// Changing `TransactionComposer.isPresented` therefore updates only the
+/// floating controls and editor overlay, while each tab retains navigation
+/// and scroll state.
+private struct RootTabContent: View {
+    let selectedTab: RootTab
+    let onAddAccount: () -> Void
+    let onLedgerNavigationChanged: (Bool) -> Void
+    let onAccountNavigationChanged: (Bool) -> Void
+
+    var body: some View {
+        ZStack {
+            LedgerHomeView(onAdd: {}, onNavigationDepthChanged: onLedgerNavigationChanged)
+                .opacity(selectedTab == .ledger ? 1 : 0)
+                .allowsHitTesting(selectedTab == .ledger)
+                .accessibilityHidden(selectedTab != .ledger)
+            AccountsView(onAdd: onAddAccount, onNavigationDepthChanged: onAccountNavigationChanged)
+                .opacity(selectedTab == .assets ? 1 : 0)
+                .allowsHitTesting(selectedTab == .assets)
+                .accessibilityHidden(selectedTab != .assets)
+            StatisticsView()
+                .opacity(selectedTab == .statistics ? 1 : 0)
+                .allowsHitTesting(selectedTab == .statistics)
+                .accessibilityHidden(selectedTab != .statistics)
+        }
+    }
+}
+
+private struct RootFloatingActions: View {
+    @Environment(TransactionComposer.self) private var composer
+    @Environment(SyncEngine.self) private var syncEngine
+    let selectedTab: RootTab
+    let ledgerNavigated: Bool
+    let showsAIAssistant: Bool
+    let onShowAIAssistant: () -> Void
+
+    private var isVisible: Bool {
         selectedTab == .ledger && !ledgerNavigated && !composer.isPresented && !showsAIAssistant
     }
 
-    private var aiButtonVisible: Bool {
-        selectedTab == .ledger && !ledgerNavigated && !composer.isPresented && !showsAIAssistant
+    var body: some View {
+        Group {
+            if isVisible {
+                TransactionLauncherButton { composer.presentNew() }
+                AIAssistantLauncherButton(action: onShowAIAssistant)
+            }
+        }
+        .onChange(of: composer.isPresented, initial: true) { _, isPresented in
+            syncEngine.setForegroundInteraction("composer", active: isPresented)
+        }
     }
 }
 

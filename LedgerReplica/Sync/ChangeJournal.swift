@@ -77,26 +77,119 @@ enum ChangeJournal {
         try context.save()
     }
 
-    static func backfillMissing(in context: ModelContext, deviceID: UUID = LocalDeviceIdentity.id) throws {
-        let existingIDs = Set(try context.fetch(FetchDescriptor<ChangeEvent>()).map(\.entityID))
-        var didRecord = false
-        for ledger in try context.fetch(FetchDescriptor<Ledger>()) where !existingIDs.contains(ledger.id) {
-            try recordLedger(ledger, in: context, deviceID: deviceID)
-            didRecord = true
+    static func backfillMissing(
+        in context: ModelContext,
+        deviceID: UUID = LocalDeviceIdentity.id,
+        batchSize: Int = 500,
+        betweenBatches: @escaping @Sendable () async -> Void = { await Task.yield() }
+    ) async throws -> Int {
+        struct EntityKey: Hashable {
+            let typeRaw: String
+            let id: UUID
         }
-        for account in try context.fetch(FetchDescriptor<Account>()) where !existingIDs.contains(account.id) {
-            try recordAccount(account, op: .upsert, in: context, deviceID: deviceID)
-            didRecord = true
+
+        var existingKeys = Set(try context.fetch(FetchDescriptor<ChangeEvent>()).map {
+            EntityKey(typeRaw: $0.entityTypeRaw, id: $0.entityID)
+        })
+        let clockState = try clockState(in: context, deviceID: deviceID)
+        var nextClock = clockState.lamport
+        var insertedCount = 0
+        let safeBatchSize = max(1, batchSize)
+
+        func appendBackfill(
+            entityType: SyncEntityType,
+            entityID: UUID,
+            payload: Data
+        ) {
+            nextClock += 1
+            clockState.lamport = nextClock
+            let envelope = ChangeEnvelope(
+                eventID: UUID(),
+                deviceID: deviceID,
+                logicalClock: nextClock,
+                createdAt: .now,
+                entityType: entityType,
+                entityID: entityID,
+                op: .upsert,
+                payload: payload
+            )
+            context.insert(ChangeEvent(envelope: envelope, originRaw: "local"))
+            existingKeys.insert(EntityKey(typeRaw: entityType.rawValue, id: entityID))
+            insertedCount += 1
         }
-        for category in try context.fetch(FetchDescriptor<LedgerCategory>()) where !existingIDs.contains(category.id) {
-            try recordCategory(category, in: context, deviceID: deviceID)
-            didRecord = true
+
+        func checkpoint() async throws {
+            try context.save()
+            PerformanceTrace.journalBackfillBatch(total: insertedCount)
+            await betweenBatches()
         }
-        for entry in try context.fetch(FetchDescriptor<LedgerEntry>()) where !existingIDs.contains(entry.id) {
-            try recordEntry(entry, op: .upsert, in: context, deviceID: deviceID)
-            didRecord = true
+
+        var ledgerOffset = 0
+        while true {
+            var descriptor = FetchDescriptor<Ledger>(sortBy: [SortDescriptor(\.createdAt)])
+            descriptor.fetchLimit = safeBatchSize
+            descriptor.fetchOffset = ledgerOffset
+            let models = try context.fetch(descriptor)
+            if models.isEmpty { break }
+            for model in models {
+                let key = EntityKey(typeRaw: SyncEntityType.ledger.rawValue, id: model.id)
+                guard !existingKeys.contains(key) else { continue }
+                appendBackfill(entityType: .ledger, entityID: model.id, payload: try SyncJSON.encode(snapshot(for: model)))
+            }
+            ledgerOffset += models.count
+            try await checkpoint()
         }
-        if didRecord { try context.save() }
+
+        var accountOffset = 0
+        while true {
+            var descriptor = FetchDescriptor<Account>(sortBy: [SortDescriptor(\.createdAt)])
+            descriptor.fetchLimit = safeBatchSize
+            descriptor.fetchOffset = accountOffset
+            let models = try context.fetch(descriptor)
+            if models.isEmpty { break }
+            for model in models {
+                let key = EntityKey(typeRaw: SyncEntityType.account.rawValue, id: model.id)
+                guard !existingKeys.contains(key) else { continue }
+                appendBackfill(entityType: .account, entityID: model.id, payload: try SyncJSON.encode(snapshot(for: model)))
+            }
+            accountOffset += models.count
+            try await checkpoint()
+        }
+
+        var categoryOffset = 0
+        while true {
+            var descriptor = FetchDescriptor<LedgerCategory>(sortBy: [SortDescriptor(\.sortOrder)])
+            descriptor.fetchLimit = safeBatchSize
+            descriptor.fetchOffset = categoryOffset
+            let models = try context.fetch(descriptor)
+            if models.isEmpty { break }
+            for model in models {
+                let key = EntityKey(typeRaw: SyncEntityType.category.rawValue, id: model.id)
+                guard !existingKeys.contains(key) else { continue }
+                appendBackfill(entityType: .category, entityID: model.id, payload: try SyncJSON.encode(snapshot(for: model)))
+            }
+            categoryOffset += models.count
+            try await checkpoint()
+        }
+
+        var entryOffset = 0
+        while true {
+            var descriptor = FetchDescriptor<LedgerEntry>(sortBy: [SortDescriptor(\.createdAt)])
+            descriptor.fetchLimit = safeBatchSize
+            descriptor.fetchOffset = entryOffset
+            let models = try context.fetch(descriptor)
+            if models.isEmpty { break }
+            for model in models {
+                let key = EntityKey(typeRaw: SyncEntityType.entry.rawValue, id: model.id)
+                guard !existingKeys.contains(key) else { continue }
+                appendBackfill(entityType: .entry, entityID: model.id, payload: try SyncJSON.encode(snapshot(for: model)))
+            }
+            entryOffset += models.count
+            try await checkpoint()
+        }
+
+        if context.hasChanges { try context.save() }
+        return insertedCount
     }
 
     static func events(after clock: UInt64, in context: ModelContext) throws -> [ChangeEnvelope] {

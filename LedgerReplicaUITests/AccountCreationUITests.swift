@@ -53,6 +53,31 @@ final class AccountCreationUITests: XCTestCase {
         app.buttons["完成"].tap()
         XCTAssertTrue(app.navigationBars["账户详情"].waitForExistence(timeout: 5))
     }
+
+    func testSettingsViewHasNoMembershipEntry() {
+        let app = XCUIApplication()
+        app.launch()
+
+        let avatarButton = app.buttons["ledger_avatar_button"]
+        XCTAssertTrue(avatarButton.waitForExistence(timeout: 5), "首页应存在设置头像入口")
+        avatarButton.tap()
+
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5), "应进入设置页")
+
+        // 验证会员入口已被彻底移除
+        XCTAssertFalse(app.staticTexts["会员超值购买"].exists, "设置页不应存在会员超值购买")
+        XCTAssertFalse(app.staticTexts["普通用户"].exists, "设置页不应存在普通用户等级标签")
+
+        // 验证其他设置模块正常存在
+        XCTAssertTrue(app.staticTexts["智能记账"].exists, "设置页应包含智能记账")
+        XCTAssertTrue(app.staticTexts["周期记账"].exists, "设置页应包含周期记账")
+        XCTAssertTrue(app.staticTexts["局域网同步"].exists, "设置页应包含局域网同步")
+
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "SettingsView-no-membership-entry"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
 }
 
 private extension XCUIElement {

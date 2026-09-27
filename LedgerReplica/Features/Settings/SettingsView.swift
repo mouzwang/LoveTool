@@ -13,13 +13,12 @@ struct SettingsView: View {
     }
 
     private let groups = [
-        ["会员超值购买"],
         ["密码保护"],
         ["账单导入", "账单导出"],
         ["截图导入"],
-        ["语音快记", "智能记账"],
+        ["语音快记"],
         ["报销功能", "货币和汇率"],
-        ["资产设置", "统计设置", "模板设置", "退款设置", "多账本功能", "存钱功能", "记账位置", "账单图片", "时间设置"],
+        ["资产设置", "统计设置", "模板设置", "退款设置", "存钱功能", "记账位置", "账单图片", "时间设置"],
         ["备份与恢复"],
         ["效率", "个性化", "外观"]
     ]
@@ -32,18 +31,18 @@ struct SettingsView: View {
                         .font(.system(size: 78))
                         .foregroundStyle(Color(hex: "9DA4AD"))
                     Text("您的名字").font(.headline)
-                    Text("普通用户").font(.caption).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
             }
             if let receipt = importReceipts.first {
-                Section("iCost 数据迁移") {
-                    LabeledContent("状态", value: receipt.statusRaw == "complete" ? "校验通过" : "需要检查")
+                Section(receipt.format.hasPrefix("suishouji") ? "随手记导入记录" : "iCost 数据迁移") {
+                    LabeledContent("状态", value: receipt.statusRaw == "withdrawn" ? "已撤回" : receipt.statusRaw == "complete" ? "校验通过" : "需要检查")
                     LabeledContent("账目", value: "\(receipt.importedEntryCount) 条")
                     LabeledContent("资金账户", value: "\(receipt.importedAccountCount) 个")
                     LabeledContent("分类", value: "\(receipt.importedCategoryCount) 个")
                     LabeledContent("导入时间", value: receipt.importedAt.formatted(date: .abbreviated, time: .shortened))
+                    NavigationLink("导入历史与撤回") { ImportHistoryView() }
                 }
             }
             Section("同步") {
@@ -60,13 +59,35 @@ struct SettingsView: View {
                 .accessibilityElement(children: .combine)
             }
             Section {
+                NavigationLink("多账本管理") {
+                    LedgerManagementView()
+                }
+                .accessibilityIdentifier("settings_ledger_management")
                 NavigationLink("智能记账") {
                     AIAssistantSettingsView()
+                }
+                NavigationLink("周期记账") {
+                    RecurringRuleListView()
+                }
+                NavigationLink {
+                    QuickEntrySettingsView()
+                } label: {
+                    HStack {
+                        Text("快捷记账 / 轻点背面")
+                        Spacer()
+                        Text("随手记同款")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.blue)
+                    }
                 }
             }
             ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
                 Section {
                     ForEach(group, id: \.self) { label in
+                        if label == "账单导入" {
+                            NavigationLink("账单导入") { SuishoujiImportView() }
+                                .accessibilityIdentifier("settings-import")
+                        } else {
                         HStack {
                             Text(label)
                             Spacer()
@@ -75,6 +96,7 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .accessibilityElement(children: .combine)
+                        }
                     }
                 }
             }

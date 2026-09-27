@@ -14,12 +14,14 @@ final class AIVoiceInputController {
     private(set) var transcript = ""
     private(set) var errorMessage: String?
     var onTranscriptChange: ((String) -> Void)?
-    private var settledTranscript = ""
+    private var committedTranscript = ""
+    private var lastIncomingSegment = ""
 
     func start() {
         guard !isRecording else { return }
         transcript = ""
-        settledTranscript = ""
+        committedTranscript = ""
+        lastIncomingSegment = ""
         errorMessage = nil
         requestPermissions { [weak self] granted in
             Task { @MainActor in
@@ -43,6 +45,14 @@ final class AIVoiceInputController {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         recognitionRequest = nil
         recognitionTask = nil
+
+        // Commit any remaining active phrase
+        if !lastIncomingSegment.isEmpty {
+            committedTranscript = Self.appendPhrase(committedTranscript, lastIncomingSegment)
+            lastIncomingSegment = ""
+            transcript = committedTranscript
+            onTranscriptChange?(transcript)
+        }
     }
 
     private func requestPermissions(completion: @escaping @Sendable (Bool) -> Void) {
@@ -92,29 +102,66 @@ final class AIVoiceInputController {
         recognitionTask = recognizer?.recognitionTask(with: request) { [weak self] result, _ in
             guard let self else { return }
             Task { @MainActor in
+                guard self.isRecording else { return }
                 guard let result else { return }
                 let segment = result.bestTranscription.formattedString
-                if result.isFinal {
-                    // A pause finalized the current segment; keep it and
-                    // restart accumulation so the next segment appends.
-                    self.settledTranscript = Self.merged(self.settledTranscript, segment)
-                    self.transcript = self.settledTranscript
-                } else {
-                    self.transcript = Self.merged(self.settledTranscript, segment)
-                }
-                self.onTranscriptChange?(self.transcript)
+                self.processSegment(segment, isFinal: result.isFinal)
             }
         }
 
         isRecording = true
     }
 
-    // On-device recognition resets bestTranscription after each finalized
-    // segment, while server mode keeps it cumulative; merge handles both.
-    private static func merged(_ settled: String, _ incoming: String) -> String {
-        if incoming.isEmpty { return settled }
-        if incoming.hasPrefix(settled) { return incoming }
-        if settled.hasPrefix(incoming) { return settled }
-        return settled + incoming
+    func processSegment(_ segment: String, isFinal: Bool) {
+        let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        if !committedTranscript.isEmpty && trimmed.hasPrefix(committedTranscript) {
+            committedTranscript = ""
+            lastIncomingSegment = trimmed
+        } else if Self.isContinuation(last: lastIncomingSegment, current: trimmed) {
+            lastIncomingSegment = trimmed
+        } else {
+            // Silence pause detected; commit previous segment and start new one
+            committedTranscript = Self.appendPhrase(committedTranscript, lastIncomingSegment)
+            lastIncomingSegment = trimmed
+        }
+
+        if isFinal {
+            committedTranscript = Self.appendPhrase(committedTranscript, lastIncomingSegment)
+            lastIncomingSegment = ""
+            transcript = committedTranscript
+        } else {
+            transcript = Self.appendPhrase(committedTranscript, lastIncomingSegment)
+        }
+
+        onTranscriptChange?(transcript)
+    }
+
+    static func isContinuation(last: String, current: String) -> Bool {
+        let l = last.trimmingCharacters(in: .whitespacesAndNewlines)
+        let c = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if l.isEmpty || c.isEmpty { return true }
+        if c.hasPrefix(l) || l.hasPrefix(c) { return true }
+
+        let commonPrefixCount = zip(l, c).prefix(while: { $0 == $1 }).count
+        if commonPrefixCount >= 2 && Double(commonPrefixCount) >= Double(l.count) * 0.5 {
+            return true
+        }
+        return false
+    }
+
+    static func appendPhrase(_ base: String, _ addition: String) -> String {
+        let trimmedBase = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedAddition = addition.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedBase.isEmpty { return trimmedAddition }
+        if trimmedAddition.isEmpty { return trimmedBase }
+
+        if let last = trimmedBase.last, let first = trimmedAddition.first,
+           last.isASCII && (last.isLetter || last.isNumber) &&
+           first.isASCII && (first.isLetter || first.isNumber) {
+            return "\(trimmedBase) \(trimmedAddition)"
+        }
+        return "\(trimmedBase)\(trimmedAddition)"
     }
 }

@@ -2,6 +2,61 @@ import XCTest
 @testable import LedgerReplica
 
 final class LedgerMathTests: XCTestCase {
+    func testAccountGroupStoreCachesAndPersistsCustomDefaults() {
+        let suiteName = "AccountGroupStoreTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let accountID = UUID()
+
+        XCTAssertNil(AccountGroupStore.rawValue(for: accountID, defaults: defaults))
+        AccountGroupStore.set(AccountGroup.credit.rawValue, for: accountID, defaults: defaults)
+        XCTAssertEqual(AccountGroupStore.rawValue(for: accountID, defaults: defaults), AccountGroup.credit.rawValue)
+
+        AccountGroupStore.set(nil, for: accountID, defaults: defaults)
+        XCTAssertNil(AccountGroupStore.rawValue(for: accountID, defaults: defaults))
+    }
+
+    func testAccountGroupingPerformsSinglePassGrouping() {
+        let cash = Account(name: "现金", kind: .cash, typeName: "现金", systemSymbol: "wallet.pass", colorHex: "FFFFFF")
+        let credit = Account(name: "花呗", kind: .creditCard, typeName: "信用", systemSymbol: "creditcard", colorHex: "FFFFFF")
+        defer {
+            AccountGroupStore.set(nil, for: cash.id)
+            AccountGroupStore.set(nil, for: credit.id)
+            AccountGroupStore.invalidateCache()
+        }
+        cash.group = .funds
+        credit.group = .credit
+
+        let grouped = AccountGrouping.group([cash, credit])
+
+        XCTAssertEqual(grouped[.funds]?.map(\.id), [cash.id])
+        XCTAssertEqual(grouped[.credit]?.map(\.id), [credit.id])
+    }
+
+    func testLedgerMonthProjectionSortsDaysAndFlattensEveryEntry() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let newest = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 22, hour: 18)))
+        let olderSameDay = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 22, hour: 8)))
+        let previousDay = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 21, hour: 23)))
+        let entries = [
+            LedgerEntry(kind: .expense, amountMinor: 100, occurredAt: olderSameDay),
+            LedgerEntry(kind: .income, amountMinor: 500, occurredAt: previousDay),
+            LedgerEntry(kind: .expense, amountMinor: 200, occurredAt: newest)
+        ]
+
+        let projection = LedgerMonthProjection(entries: entries, calendar: calendar)
+
+        XCTAssertEqual(projection.dayGroups.count, 2)
+        XCTAssertEqual(projection.dayGroups[0].entries.map(\.occurredAt), [newest, olderSameDay])
+        XCTAssertEqual(projection.dayGroups[1].entries.map(\.occurredAt), [previousDay])
+        XCTAssertEqual(projection.items.count, entries.count + projection.dayGroups.count * 2)
+        XCTAssertEqual(Set(projection.items.compactMap { item -> UUID? in
+            guard case .entry(let entry, _) = item else { return nil }
+            return entry.id
+        }), Set(entries.map(\.id)))
+    }
+
     func testMoneyParserUsesMinorUnitsWithoutFloatingPointDrift() {
         XCTAssertEqual(MoneyValue.minorUnits(from: "0.10"), 10)
         XCTAssertEqual(MoneyValue.minorUnits(from: "12.345"), 1_235)
@@ -261,6 +316,42 @@ final class LedgerMathTests: XCTestCase {
         XCTAssertEqual(input.amount, "0")
         XCTAssertEqual(input.formulaDisplay, "")
         XCTAssertFalse(input.isCalculating)
+
+        // 11. 测试编辑模式初始覆盖与一键清空
+        let editInput = TransactionAmountInput(amount: "35.50", isInitialEdit: true)
+        XCTAssertTrue(editInput.isInitialEditState)
+        XCTAssertEqual(editInput.amount, "35.50")
+
+        // 11.1 首个按键为数字时，立即覆盖原有金额
+        editInput.handle("4")
+        XCTAssertFalse(editInput.isInitialEditState)
+        XCTAssertEqual(editInput.amount, "4")
+        editInput.handle("0")
+        XCTAssertEqual(editInput.amount, "40")
+        XCTAssertEqual(editInput.resolvedAmountMinor(), 4_000)
+
+        // 11.2 首个按键为删除时，直接单次点击清空全部原有金额
+        let deleteInput = TransactionAmountInput(amount: "128.00", isInitialEdit: true)
+        XCTAssertTrue(deleteInput.isInitialEditState)
+        deleteInput.handle("delete")
+        XCTAssertFalse(deleteInput.isInitialEditState)
+        XCTAssertEqual(deleteInput.amount, "0")
+        XCTAssertEqual(deleteInput.resolvedAmountMinor(), 0)
+
+        // 11.3 首个按键为运算符时，保留原有金额作为第一操作数进入算式
+        let opInput = TransactionAmountInput(amount: "50", isInitialEdit: true)
+        XCTAssertTrue(opInput.isInitialEditState)
+        opInput.handle("+")
+        XCTAssertFalse(opInput.isInitialEditState)
+        XCTAssertEqual(opInput.formulaDisplay, "50 +")
+        "10".forEach { opInput.handle(String($0)) }
+        XCTAssertEqual(opInput.amount, "60")
+        XCTAssertEqual(opInput.resolvedAmountMinor(), 6_000)
+
+        // 12. 测试金额为 0 的流水支持解析
+        let zeroInput = TransactionAmountInput(amount: "0")
+        XCTAssertEqual(zeroInput.resolvedAmountMinor(), 0)
+        let zeroPointInput = TransactionAmountInput(amount: "0.00")
+        XCTAssertEqual(zeroPointInput.resolvedAmountMinor(), 0)
     }
 }
-

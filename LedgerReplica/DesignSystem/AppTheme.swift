@@ -261,10 +261,15 @@ struct SwipeRevealRow<Content: View, Actions: View>: View {
         let trackedOpenID = swipeController.openID
         SwipeRevealLayout(offset: offset, actionWidth: maximumOffset) {
             content
-            actions
-                .frame(width: maximumOffset)
-                .frame(maxHeight: .infinity)
-                .opacity(offset < 0 || isDragging ? 1 : 0)
+            if offset < 0 || isDragging {
+                actions
+                    .frame(width: maximumOffset)
+                    .frame(maxHeight: .infinity)
+            } else {
+                Color.clear
+                    .frame(width: maximumOffset)
+                    .frame(maxHeight: .infinity)
+            }
         }
         .clipped()
         .contentShape(Rectangle())

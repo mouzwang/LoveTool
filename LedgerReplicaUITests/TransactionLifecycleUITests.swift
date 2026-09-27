@@ -62,8 +62,12 @@ final class TransactionLifecycleUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+
+        createSavingsAccount(in: app)
+
         app.buttons["账本"].tap()
         app.buttons["记一笔"].tap()
+        XCTAssertTrue(app.textFields["transaction-amount-field"].waitForExistence(timeout: 5))
         app.buttons["transaction-key-1"].tap()
         app.buttons["transaction-key-2"].tap()
         app.buttons["save-transaction-button"].tap()
@@ -72,7 +76,7 @@ final class TransactionLifecycleUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.swipeLeft()
         XCTAssertTrue(app.buttons["退款"].waitForExistence(timeout: 2))
-        XCTAssertTrue(app.buttons["编辑"].exists)
+        XCTAssertTrue(app.buttons["复制"].exists)
         XCTAssertTrue(app.buttons["删除"].exists)
         keepScreenshot(app, named: "implemented-ledger-swipe-actions")
     }
@@ -289,6 +293,64 @@ final class TransactionLifecycleUITests: XCTestCase {
         XCTAssertEqual(ledgerTitleFrame.minY, assetsTitleFrame.minY, accuracy: 1.0, "大标题 Y 坐标应完全对齐")
         XCTAssertEqual(ledgerAvatarFrame.minY, assetsAvatarFrame.minY, accuracy: 1.0, "头像 Y 坐标应完全对齐")
         XCTAssertEqual(ledgerAvatarFrame.minX, assetsAvatarFrame.minX, accuracy: 1.0, "头像 X 坐标应完全对齐")
+    }
+
+    func testZeroAmountSavingAndEditOverwriteInteraction() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-reset"]
+        app.launch()
+
+        createSavingsAccount(in: app)
+        app.buttons["账本"].tap()
+
+        // 1. 录入一笔金额为 0 的流水
+        app.buttons["记一笔"].tap()
+        XCTAssertTrue(app.textFields["transaction-amount-field"].waitForExistence(timeout: 5))
+        app.buttons["transaction-key-0"].tap()
+        XCTAssertEqual(app.textFields["transaction-amount-field"].value as? String, "0")
+
+        saveScreenshot(app, named: "implemented-zero-amount-entry")
+        app.buttons["save-transaction-button"].tap()
+
+        // 2. 验证账本列表中成功保存并展示 ¥0.00
+        let zeroRow = app.descendants(matching: .any).matching(identifier: "transaction-row")
+            .matching(NSPredicate(format: "label CONTAINS %@", "0.00"))
+            .firstMatch
+        XCTAssertTrue(zeroRow.waitForExistence(timeout: 5))
+        saveScreenshot(app, named: "implemented-zero-amount-in-ledger")
+
+        // 3. 点击详情页并进入编辑模式
+        zeroRow.tap()
+        let editButton = app.buttons["edit-entry-button"]
+        XCTAssertTrue(editButton.waitForExistence(timeout: 5))
+        editButton.tap()
+
+        let amountField = app.textFields["transaction-amount-field"]
+        XCTAssertTrue(amountField.waitForExistence(timeout: 5))
+        saveScreenshot(app, named: "implemented-edit-initial-overwrite-state")
+
+        // 4. 验证直接输入数字瞬间覆盖原金额，无需反复点删除键
+        app.buttons["transaction-key-5"].tap()
+        XCTAssertEqual(amountField.value as? String, "5")
+        app.buttons["transaction-key-0"].tap()
+        XCTAssertEqual(amountField.value as? String, "50")
+
+        // 5. 验证面板快捷一键清空按钮
+        let clearButton = app.buttons["transaction-amount-clear-button"]
+        XCTAssertTrue(clearButton.waitForExistence(timeout: 2))
+        clearButton.tap()
+        XCTAssertEqual(amountField.value as? String, "0")
+
+        // 6. 输入新金额 8 并成功保存
+        app.buttons["transaction-key-8"].tap()
+        XCTAssertEqual(amountField.value as? String, "8")
+        app.buttons["save-transaction-button"].tap()
+
+        // 7. 详情与账本中金额成功更新为 ¥8.00
+        let detailAmount = app.descendants(matching: .any)["transaction-detail-amount"].firstMatch
+        XCTAssertTrue(detailAmount.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForValue(of: detailAmount, containing: "8.00"))
+        saveScreenshot(app, named: "implemented-edit-saved-success")
     }
 
     private func saveScreenshot(_ app: XCUIApplication, named name: String) {

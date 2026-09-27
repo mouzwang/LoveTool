@@ -5,6 +5,7 @@ import SwiftData
 @MainActor
 @Observable
 final class SyncEngine {
+    private static let backfillCompletionKey = "icost.change-journal-backfill.v2"
     private(set) var statusText = "未连接"
     private(set) var pendingPIN: String?
     private(set) var discoveredPeers: [BonjourPeer] = []
@@ -19,6 +20,7 @@ final class SyncEngine {
     private var listener: BonjourSyncListener?
     private var didRegisterHandler = false
     private var isBackfilling = false
+    private var foregroundInteractionSources: Set<String> = []
 
     init(
         container: ModelContainer,
@@ -41,6 +43,14 @@ final class SyncEngine {
         startBrowsing()
         statusText = "正在后台查找已配对设备"
         Task(priority: .utility) { await self.backfillOffMainThread() }
+    }
+
+    func setForegroundInteraction(_ source: String, active: Bool) {
+        if active {
+            foregroundInteractionSources.insert(source)
+        } else {
+            foregroundInteractionSources.remove(source)
+        }
     }
 
     func enterBackground() {
@@ -208,14 +218,47 @@ final class SyncEngine {
     private func backfillOffMainThread() async {
         guard !isBackfilling else { return }
         isBackfilling = true
+        defer { isBackfilling = false }
         let deviceID = self.deviceID
         let container = self.container
-        await Task.detached(priority: .utility) {
+        let backfillCompletionKey = Self.backfillCompletionKey
+        try? await Task.sleep(for: .milliseconds(500))
+        PerformanceTrace.beginJournalBackfill()
+        let insertedCount = await Task.detached(priority: .utility) {
             let context = ModelContext(container)
             context.autosaveEnabled = false
-            try? ChangeJournal.backfillMissing(in: context, deviceID: deviceID)
+            let defaults = UserDefaults.standard
+            let eventCount = (try? context.fetchCount(FetchDescriptor<ChangeEvent>())) ?? 0
+            if defaults.bool(forKey: backfillCompletionKey), eventCount > 0 {
+                return 0
+            }
+            do {
+                let inserted = try await ChangeJournal.backfillMissing(
+                    in: context,
+                    deviceID: deviceID,
+                    betweenBatches: { await self.waitUntilForegroundIdle() }
+                )
+                defaults.set(true, forKey: backfillCompletionKey)
+                return inserted
+            } catch {
+                return 0
+            }
         }.value
-        isBackfilling = false
+        PerformanceTrace.endJournalBackfill(total: insertedCount)
+
+        if insertedCount > 0 {
+            statusText = "已在后台补齐历史同步记录"
+            for transport in transports {
+                try? await sendPullAndEvents(on: transport)
+            }
+        }
+    }
+
+    private func waitUntilForegroundIdle() async {
+        while !foregroundInteractionSources.isEmpty {
+            try? await Task.sleep(for: .milliseconds(80))
+        }
+        await Task.yield()
     }
 
     private func runSession(on transport: SyncTransport, outgoingPIN: String?) async {

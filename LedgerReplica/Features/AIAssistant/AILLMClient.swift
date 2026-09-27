@@ -1,7 +1,13 @@
 import Foundation
 
+enum AILLMStreamDelta {
+    case thinking(String)
+    case content(String)
+}
+
 struct AILLMStreamResult {
     var content: String
+    var reasoningContent: String
     var toolCalls: [AIToolCall]
 }
 
@@ -27,7 +33,7 @@ struct AILLMClient {
     func stream(
         messages: [AIAssistantMessage],
         tools: [[String: Any]],
-        onDelta: @escaping (String) async -> Void
+        onDelta: @escaping (AILLMStreamDelta) async -> Void
     ) async throws -> AILLMStreamResult {
         guard configuration.isConfigured else { throw AIAssistantError.notConfigured }
         guard let baseURL = endpointURL else {
@@ -66,10 +72,13 @@ struct AILLMClient {
         }
 
         var content = ""
+        var reasoningContent = ""
         var toolCalls: [AIToolCall] = []
+        var isInsideThinkTag = false
         let decoder = JSONDecoder()
 
         for try await line in bytes.lines {
+            if Task.isCancelled { break }
             guard line.hasPrefix("data:") else { continue }
             let payload = line.dropFirst("data:".count).trimmingCharacters(in: .whitespaces)
             if payload == "[DONE]" { break }
@@ -77,10 +86,64 @@ struct AILLMClient {
                   let chunk = try? decoder.decode(AILLMChunk.self, from: data),
                   let delta = chunk.choices.first?.delta else { continue }
 
-            if let text = delta.content, !text.isEmpty {
-                content += text
-                await onDelta(text)
+            // 1. Direct reasoning_content (DeepSeek-R1 / SiliconFlow / OpenAI o-series)
+            if let reasoning = delta.reasoningContent ?? delta.reasoning, !reasoning.isEmpty {
+                reasoningContent += reasoning
+                await onDelta(.thinking(reasoning))
             }
+
+            // 2. Content (which may also contain <think> tags)
+            if let text = delta.content, !text.isEmpty {
+                if text.contains("<think>") {
+                    isInsideThinkTag = true
+                    let parts = text.components(separatedBy: "<think>")
+                    if let before = parts.first, !before.isEmpty {
+                        content += before
+                        await onDelta(.content(before))
+                    }
+                    if parts.count > 1, let after = parts.last, !after.isEmpty {
+                        if after.contains("</think>") {
+                            isInsideThinkTag = false
+                            let subParts = after.components(separatedBy: "</think>")
+                            let thinkPart = subParts.first ?? ""
+                            let restPart = subParts.last ?? ""
+                            if !thinkPart.isEmpty {
+                                reasoningContent += thinkPart
+                                await onDelta(.thinking(thinkPart))
+                            }
+                            if !restPart.isEmpty {
+                                content += restPart
+                                await onDelta(.content(restPart))
+                            }
+                        } else {
+                            reasoningContent += after
+                            await onDelta(.thinking(after))
+                        }
+                    }
+                } else if isInsideThinkTag {
+                    if text.contains("</think>") {
+                        isInsideThinkTag = false
+                        let parts = text.components(separatedBy: "</think>")
+                        let thinkPart = parts.first ?? ""
+                        let restPart = parts.last ?? ""
+                        if !thinkPart.isEmpty {
+                            reasoningContent += thinkPart
+                            await onDelta(.thinking(thinkPart))
+                        }
+                        if !restPart.isEmpty {
+                            content += restPart
+                            await onDelta(.content(restPart))
+                        }
+                    } else {
+                        reasoningContent += text
+                        await onDelta(.thinking(text))
+                    }
+                } else {
+                    content += text
+                    await onDelta(.content(text))
+                }
+            }
+
             if let deltas = delta.toolCalls {
                 for piece in deltas {
                     merge(toolDelta: piece, into: &toolCalls)
@@ -88,7 +151,7 @@ struct AILLMClient {
             }
         }
 
-        return AILLMStreamResult(content: content, toolCalls: toolCalls)
+        return AILLMStreamResult(content: content, reasoningContent: reasoningContent, toolCalls: toolCalls)
     }
 
     func testConnection() async -> String {
@@ -177,10 +240,14 @@ private struct AILLMChunk: Decodable {
     struct Choice: Decodable {
         struct Delta: Decodable {
             let content: String?
+            let reasoningContent: String?
+            let reasoning: String?
             let toolCalls: [AILLMToolCallDelta]?
 
             enum CodingKeys: String, CodingKey {
                 case content
+                case reasoningContent = "reasoning_content"
+                case reasoning
                 case toolCalls = "tool_calls"
             }
         }

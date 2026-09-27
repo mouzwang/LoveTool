@@ -174,10 +174,31 @@ struct CategoryIconView: View {
     private var resolvedImage: UIImage? {
         guard let assetName else { return nil }
 
+        return CategoryIconImageCache.image(named: assetName)
+    }
+}
+
+private enum CategoryIconImageCache {
+    private static let cache = NSCache<NSString, UIImage>()
+    private static let lock = NSLock()
+    private static var missingNames: Set<String> = []
+
+    static func image(named assetName: String) -> UIImage? {
+        let key = assetName as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+
+        lock.lock()
+        if missingNames.contains(assetName) {
+            lock.unlock()
+            return nil
+        }
+        lock.unlock()
+
         // CategoryAssets are copied as loose PNG resources rather than an
         // asset catalog. Resolve them from the app bundle explicitly so the
         // same mapping works on device as well as in previews/simulator.
         if let image = UIImage(named: assetName, in: Bundle.main, compatibleWith: nil) {
+            cache.setObject(image, forKey: key)
             return image
         }
         let resourcePaths = [
@@ -190,6 +211,7 @@ struct CategoryIconView: View {
         for path in resourcePaths {
             if let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
                let image = UIImage(data: data, scale: UIScreen.main.scale) {
+                cache.setObject(image, forKey: key)
                 return image
             }
         }
@@ -200,8 +222,13 @@ struct CategoryIconView: View {
             + (Bundle.main.urls(forResourcesWithExtension: "png", subdirectory: "CategoryAssets") ?? [])
         if let url = candidateURLs.first(where: { $0.deletingPathExtension().lastPathComponent == assetName }) {
             guard let data = try? Data(contentsOf: url) else { return nil }
-            return UIImage(data: data, scale: UIScreen.main.scale)
+            let image = UIImage(data: data, scale: UIScreen.main.scale)
+            if let image { cache.setObject(image, forKey: key) }
+            return image
         }
+        lock.lock()
+        missingNames.insert(assetName)
+        lock.unlock()
         return nil
     }
 }
@@ -668,8 +695,12 @@ final class TransactionCatalog {
             )
         }
 
+        let categoryNameBySourceIdentifier = categoryModels.reduce(into: [String: String]()) { result, category in
+            guard let sourceIdentifier = category.sourceIdentifier else { return }
+            result[sourceIdentifier, default: category.name] = category.name
+        }
         let snapshots = categoryModels.map { category in
-            let parentName = categoryModels.first(where: { $0.sourceIdentifier == category.parentSourceIdentifier })?.name
+            let parentName = category.parentSourceIdentifier.flatMap { categoryNameBySourceIdentifier[$0] }
             let icon = CategorySymbolResolver.icon(
                 for: category.name,
                 parentName: parentName,
@@ -784,6 +815,7 @@ final class TransactionComposer {
 
     func presentNew(accountID: UUID? = nil) {
         preferredAccountID = accountID
+        PerformanceTrace.beginComposerOpen()
         withAnimation(Self.presentationAnimation) {
             isPresented = true
         }

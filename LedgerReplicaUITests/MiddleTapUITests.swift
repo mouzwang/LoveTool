@@ -13,6 +13,8 @@ final class MiddleTapUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
+        ensureTestData(in: app)
+
         let row = app.descendants(matching: .any)
             .matching(identifier: "transaction-row").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 15), "账本页应存在流水行")
@@ -45,6 +47,8 @@ final class MiddleTapUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
+        ensureTestData(in: app)
+
         app.buttons["资产"].tap()
 
         // 找到第一个有余额的账户（避免空账户没有流水）
@@ -54,10 +58,10 @@ final class MiddleTapUITests: XCTestCase {
             // 无专用 identifier 时，退而求其次：点第一个静态文本为账户名的区域
         }
 
-        // 直接点击“招商银行”账户（真实数据里存在且有流水）
-        let account = app.staticTexts["招商银行"]
+        let account = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'account-row'")).firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 10), "资产页应存在账户")
         account.tap()
+        XCTAssertTrue(app.navigationBars["账户详情"].waitForExistence(timeout: 5), "应进入账户详情页")
 
         let row = app.descendants(matching: .any)
             .matching(identifier: "account-transaction-row").firstMatch
@@ -83,5 +87,45 @@ final class MiddleTapUITests: XCTestCase {
 
         let summary = results.joined(separator: "；")
         XCTAssertFalse(results.contains { $0.contains("无反应") }, "账户页点击测试：\(summary)")
+    }
+
+    private func ensureTestData(in app: XCUIApplication) {
+        let row = app.descendants(matching: .any).matching(identifier: "transaction-row").firstMatch
+        if !row.waitForExistence(timeout: 3) {
+            let assetsTab = app.buttons["资产"]
+            if assetsTab.waitForExistence(timeout: 3) {
+                assetsTab.tap()
+                let addBtn = app.buttons["添加账户"].firstMatch
+                if addBtn.waitForExistence(timeout: 3) {
+                    addBtn.tap()
+                    app.buttons["储蓄卡"].tap()
+                    let cmb = app.buttons["招商银行"]
+                    if cmb.waitForExistence(timeout: 3) {
+                        cmb.tap()
+                        let nameField = app.textFields["account-name-field"]
+                        if nameField.waitForExistence(timeout: 3) {
+                            nameField.tap()
+                            nameField.typeText("招商银行")
+                            let balanceField = app.textFields["account-balance-field"]
+                            balanceField.tap()
+                            balanceField.typeText("500")
+                            app.buttons["save-account-button"].tap()
+                            _ = app.staticTexts["招商银行"].waitForExistence(timeout: 3)
+                        }
+                    }
+                }
+                app.buttons["账本"].tap()
+            }
+            let addTx = app.buttons["记一笔"]
+            if addTx.waitForExistence(timeout: 3) {
+                addTx.tap()
+                if app.textFields["transaction-amount-field"].waitForExistence(timeout: 3) {
+                    app.buttons["transaction-key-1"].tap()
+                    app.buttons["transaction-key-0"].tap()
+                    app.buttons["save-transaction-button"].tap()
+                    _ = row.waitForExistence(timeout: 5)
+                }
+            }
+        }
     }
 }

@@ -5,22 +5,39 @@ struct AIAssistantView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(TransactionCatalog.self) private var catalog
+    let defaultAccountID: UUID?
     let defaultAccountName: String?
-    @Bindable var session: AIAssistantSession
+    @Bindable var manager: AIAssistantConversationManager
     @State private var voice = AIVoiceInputController()
     @State private var editingEntry: LedgerEntry?
     @State private var draftBaseBeforeRecording = ""
     @FocusState private var isInputFocused: Bool
 
-    init(session: AIAssistantSession, defaultAccountName: String? = nil) {
+    init(
+        manager: AIAssistantConversationManager = .shared,
+        defaultAccountID: UUID? = nil,
+        defaultAccountName: String? = nil
+    ) {
+        self.manager = manager
+        self.defaultAccountID = defaultAccountID
         self.defaultAccountName = defaultAccountName
-        self.session = session
+    }
+
+    init(session: AIAssistantSession, defaultAccountName: String? = nil) {
+        self.manager = AIAssistantConversationManager(initialSession: session)
+        self.defaultAccountID = nil
+        self.defaultAccountName = defaultAccountName
+    }
+
+    private var session: AIAssistantSession {
+        manager.activeSession
     }
 
     var body: some View {
+        @Bindable var activeSession = manager.activeSession
         NavigationStack {
             Group {
-                if session.isConfigured {
+                if activeSession.isConfigured {
                     conversationContent
                 } else {
                     unconfiguredContent
@@ -29,17 +46,25 @@ struct AIAssistantView: View {
             .navigationTitle("AI 记账")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    historyMenu
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                 }
             }
             .sheet(item: $editingEntry) { entry in
                 TransactionEditorView(entry: entry, onDismiss: {
+                    session.refreshCard(for: entry.id, context: modelContext)
                     editingEntry = nil
                     catalog.refresh(from: modelContext)
                 })
             }
             .onAppear {
+                session.reloadConfiguration()
+                if !catalog.isReady {
+                    catalog.refresh(from: modelContext)
+                }
                 voice.onTranscriptChange = { transcript in
                     let base = draftBaseBeforeRecording
                     if transcript.isEmpty {
@@ -52,6 +77,66 @@ struct AIAssistantView: View {
                 }
             }
         }
+    }
+
+    private var historyMenu: some View {
+        Menu {
+            Section {
+                Button {
+                    HapticFeedback.tap()
+                    _ = manager.createNewConversation(defaultAccountID: defaultAccountID)
+                } label: {
+                    Label("新建会话", systemImage: "plus.bubble")
+                }
+                .accessibilityIdentifier("ai-menu-new-conversation")
+            }
+
+            if !manager.conversations.isEmpty {
+                Section("历史会话") {
+                    ForEach(manager.conversations) { conv in
+                        Button {
+                            HapticFeedback.tap()
+                            manager.switchConversation(to: conv.id)
+                        } label: {
+                            HStack {
+                                Text(conv.title)
+                                if conv.id == manager.activeConversationID {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("ai-conversation-\(conv.id.uuidString)")
+                    }
+                }
+            }
+
+            Section {
+                Button(role: .destructive) {
+                    HapticFeedback.tap()
+                    manager.deleteConversation(id: manager.activeConversationID, defaultAccountID: defaultAccountID)
+                } label: {
+                    Label("删除当前会话", systemImage: "trash")
+                }
+                .accessibilityIdentifier("ai-menu-delete-conversation")
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                    .font(.system(size: 13, weight: .medium))
+                Text(manager.activeConversation.title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .frame(maxWidth: 100, alignment: .leading)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color.secondary.opacity(0.12), in: Capsule())
+        }
+        .accessibilityIdentifier("ai-history-menu")
     }
 
     private var conversationContent: some View {
@@ -103,20 +188,74 @@ struct AIAssistantView: View {
         }
     }
 
+    private struct PromptSample: Identifiable {
+        let id = UUID()
+        let icon: String
+        let title: String
+        let prompt: String
+    }
+
+    private var samplePrompts: [PromptSample] {
+        [
+            PromptSample(icon: "fork.knife", title: "记餐饮", prompt: "记一笔午饭 35 块，用支付宝，备注公司楼下"),
+            PromptSample(icon: "car.fill", title: "记交通", prompt: "昨天打车回家花了 23，微信付的"),
+            PromptSample(icon: "chart.pie.fill", title: "查开销", prompt: "这个月吃饭一共花了多少？"),
+            PromptSample(icon: "pencil.and.outline", title: "改账单", prompt: "把刚才那笔改成 40")
+        ]
+    }
+
     private var welcomeHint: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("试试这样说", systemImage: "sparkles")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AppTheme.blue)
-            ForEach([
-                "记一笔午饭 35 块，用支付宝，备注公司楼下",
-                "昨天打车回家花了 23，微信付的",
-                "这个月吃饭一共花了多少？",
-                "把刚才那笔改成 40"
-            ], id: \.self) { sample in
-                Text(sample)
-                    .font(.subheadline)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.blue)
+                Text("试试这样说")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.blue)
+                Text("（轻点直接发送）")
+                    .font(.caption)
                     .foregroundStyle(AppTheme.secondaryText)
+            }
+
+            VStack(spacing: 8) {
+                ForEach(Array(samplePrompts.enumerated()), id: \.element.id) { index, sample in
+                    Button {
+                        HapticFeedback.tap()
+                        manager.updateTitleIfNeeded(for: manager.activeConversationID, fromUserMessage: sample.prompt)
+                        session.send(text: sample.prompt, context: modelContext)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: sample.icon)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(AppTheme.blue)
+                                .frame(width: 32, height: 32)
+                                .background(AppTheme.blue.opacity(0.1), in: Circle())
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(sample.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                Text(sample.prompt)
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.secondaryText)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer()
+
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.system(size: 20))
+                                .foregroundStyle(AppTheme.blue.opacity(0.7))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(AppTheme.canvas, in: RoundedRectangle(cornerRadius: 14))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.tactile)
+                    .accessibilityIdentifier("prompt-sample-\(index)")
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -139,27 +278,85 @@ struct AIAssistantView: View {
                     .padding(.vertical, 10)
                     .background(AppTheme.blue, in: RoundedRectangle(cornerRadius: 16))
             }
-        case .assistantMessage(_, let text):
+        case .assistantMessage(let entryID, let text, let thinking, let options):
             HStack(alignment: .bottom) {
-                Group {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let thinking, !thinking.summary.isEmpty || !thinking.rawText.isEmpty {
+                        AIThinkingView(
+                            thinking: thinking,
+                            onToggleCollapse: {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                                    session.toggleThinkingCollapsed(for: entryID)
+                                }
+                            }
+                        )
+                    }
+
                     if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text("AI 正在处理…")
-                                .font(.subheadline)
-                                .foregroundStyle(AppTheme.secondaryText)
+                        if thinking == nil || thinking?.isFinished == true {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("AI 正在处理…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(AppTheme.secondaryText)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 16))
                         }
                     } else {
                         AIMarkdownText(markdown: text)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 16))
+                    }
+
+                    let clarificationKind = AIOptionExtractor.detectClarificationKind(text: text, options: options, context: modelContext)
+
+                    if !options.isEmpty || clarificationKind != .none {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(options, id: \.self) { option in
+                                    Button {
+                                        HapticFeedback.tap()
+                                        session.send(text: option, context: modelContext)
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "hand.tap")
+                                                .font(.system(size: 11, weight: .semibold))
+                                            Text(option)
+                                                .font(.system(size: 13, weight: .medium))
+                                        }
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(Color.white)
+                                        .foregroundStyle(AppTheme.blue)
+                                        .clipShape(Capsule())
+                                        .overlay(
+                                            Capsule()
+                                                .stroke(AppTheme.blue.opacity(0.35), lineWidth: 1)
+                                        )
+                                        .shadow(color: Color.black.opacity(0.04), radius: 3, y: 1)
+                                    }
+                                    .buttonStyle(.tactile)
+                                    .disabled(session.isStreaming)
+                                    .accessibilityIdentifier("clarification-option-\(option)")
+                                }
+
+                                if clarificationKind == .account {
+                                    moreAccountsClarificationMenu
+                                } else if clarificationKind == .category {
+                                    moreCategoriesClarificationMenu
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
                     }
                 }
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 16))
                 Spacer(minLength: 48)
             }
         case .transactionCard(let cardID, let snapshot, let action):
@@ -168,9 +365,60 @@ struct AIAssistantView: View {
                     snapshot: snapshot,
                     action: action,
                     onEdit: (action == .created || action == .updated) ? { openEditor(id: snapshot.id) } : nil,
-                    onUndo: undoCallback(cardID: cardID, snapshot: snapshot, action: action)
+                    onUndo: undoCallback(cardID: cardID, snapshot: snapshot, action: action),
+                    onSelectCategory: { name, sourceIdentifier in
+                        HapticFeedback.tap()
+                        session.updateEntryCategory(
+                            cardEntryID: cardID,
+                            snapshot: snapshot,
+                            newCategoryName: name,
+                            newCategorySourceIdentifier: sourceIdentifier,
+                            context: modelContext
+                        )
+                        catalog.refresh(from: modelContext)
+                    },
+                    onSelectAccount: { accountID in
+                        HapticFeedback.tap()
+                        session.updateEntryAccount(
+                            cardEntryID: cardID,
+                            snapshot: snapshot,
+                            newAccountID: accountID,
+                            context: modelContext
+                        )
+                        catalog.refresh(from: modelContext)
+                    },
+                    rootCategories: catalog.roots(kind: snapshot.kind, ledgerID: snapshot.ledgerID),
+                    childrenOfCategory: { catalog.children(of: $0) },
+                    selectableAccounts: catalog.selectableAccounts(including: [snapshot.sourceAccountID])
                 )
-                Spacer(minLength: 24)
+                Spacer(minLength: 20)
+            }
+        case .batchTransactionCard(let cardID, let snapshots, let action, let isExpanded):
+            HStack {
+                AIBatchTransactionCardView(
+                    id: cardID,
+                    snapshots: snapshots,
+                    action: action,
+                    isExpanded: isExpanded,
+                    onToggleExpand: {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            session.toggleBatchExpanded(for: cardID)
+                        }
+                    },
+                    onUndo: {
+                        HapticFeedback.tap()
+                        if action == .deleted {
+                            session.undoBatchDelete(cardEntryID: cardID, snapshots: snapshots, context: modelContext)
+                        } else {
+                            session.undoBatch(cardEntryID: cardID, snapshots: snapshots, context: modelContext)
+                        }
+                        catalog.refresh(from: modelContext)
+                    },
+                    onEdit: { snapshot in
+                        openEditor(id: snapshot.id)
+                    }
+                )
+                Spacer(minLength: 20)
             }
         case .statusMessage(_, let text):
             HStack(alignment: .center, spacing: 8) {
@@ -196,10 +444,17 @@ struct AIAssistantView: View {
         }
     }
 
+    private var draftTextBinding: Binding<String> {
+        Binding(
+            get: { session.draftText },
+            set: { session.draftText = $0 }
+        )
+    }
+
     private var inputBar: some View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
-                TextField("描述一笔流水，或提出查询…", text: $session.draftText, axis: .vertical)
+                TextField("描述一笔流水，或提出查询…", text: draftTextBinding, axis: .vertical)
                     .font(.subheadline)
                     .lineLimit(1...4)
                     .padding(.horizontal, 12)
@@ -211,17 +466,33 @@ struct AIAssistantView: View {
                     )
                     .focused($isInputFocused)
                     .onSubmit { submit() }
+                    .accessibilityIdentifier("ai-input-field")
 
                 micButton
 
-                Button(action: submit) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 30))
-                        .foregroundStyle(canSend ? AppTheme.blue : Color(hex: "C8CBD0"))
+                if session.isStreaming {
+                    Button {
+                        HapticFeedback.tap()
+                        session.stop()
+                    } label: {
+                        Image(systemName: "stop.circle.fill")
+                            .font(.system(size: 30))
+                            .foregroundStyle(AppTheme.expense)
+                    }
+                    .buttonStyle(.tactile)
+                    .accessibilityLabel("停止生成")
+                    .accessibilityIdentifier("ai-stop-button")
+                } else {
+                    Button(action: submit) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 30))
+                            .foregroundStyle(canSend ? AppTheme.blue : Color(hex: "C8CBD0"))
+                    }
+                    .buttonStyle(.tactile)
+                    .disabled(!canSend)
+                    .accessibilityLabel("发送")
+                    .accessibilityIdentifier("ai-send-button")
                 }
-                .buttonStyle(.tactile)
-                .disabled(!canSend)
-                .accessibilityLabel("发送")
             }
         }
         .padding(.horizontal, 16)
@@ -248,7 +519,110 @@ struct AIAssistantView: View {
                     isInputFocused = true
                 }
             }
+            .accessibilityElement(children: .combine)
             .accessibilityLabel("按住说话")
+            .accessibilityIdentifier("ai-mic-button")
+    }
+
+    @ViewBuilder
+    private var moreAccountsClarificationMenu: some View {
+        let accounts = catalog.selectableAccounts(including: [])
+        if !accounts.isEmpty {
+            Menu {
+                let grouped = Dictionary(grouping: accounts, by: \.typeName)
+                ForEach(grouped.keys.sorted(), id: \.self) { typeName in
+                    Section(typeName) {
+                        ForEach(grouped[typeName] ?? []) { account in
+                            Button {
+                                HapticFeedback.tap()
+                                session.send(text: account.name, context: modelContext)
+                            } label: {
+                                Text(account.name)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "creditcard")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("更多账户")
+                        .font(.system(size: 13, weight: .medium))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color.white)
+                .foregroundStyle(AppTheme.secondaryText)
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(Color.black.opacity(0.12), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.04), radius: 3, y: 1)
+            }
+            .buttonStyle(.tactile)
+            .disabled(session.isStreaming)
+            .accessibilityIdentifier("clarification-more-accounts")
+        }
+    }
+
+    @ViewBuilder
+    private var moreCategoriesClarificationMenu: some View {
+        let roots = catalog.roots(kind: .expense, ledgerID: nil)
+        if !roots.isEmpty {
+            Menu {
+                ForEach(roots) { root in
+                    let children = catalog.children(of: root)
+                    if children.isEmpty {
+                        Button {
+                            HapticFeedback.tap()
+                            session.send(text: root.name, context: modelContext)
+                        } label: {
+                            Text(root.name)
+                        }
+                    } else {
+                        Menu(root.name) {
+                            Button("全部\(root.name)") {
+                                HapticFeedback.tap()
+                                session.send(text: root.name, context: modelContext)
+                            }
+                            ForEach(children) { child in
+                                Button {
+                                    HapticFeedback.tap()
+                                    session.send(text: child.name, context: modelContext)
+                                } label: {
+                                    Text(child.name)
+                                }
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "tag")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("更多分类")
+                        .font(.system(size: 13, weight: .medium))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color.white)
+                .foregroundStyle(AppTheme.secondaryText)
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(Color.black.opacity(0.12), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.04), radius: 3, y: 1)
+            }
+            .buttonStyle(.tactile)
+            .disabled(session.isStreaming)
+            .accessibilityIdentifier("clarification-more-categories")
+        }
     }
 
     private func undoCallback(
@@ -282,7 +656,9 @@ struct AIAssistantView: View {
     private func submit() {
         guard canSend else { return }
         isInputFocused = false
-        session.send(text: session.draftText, context: modelContext)
+        let text = session.draftText
+        manager.updateTitleIfNeeded(for: manager.activeConversationID, fromUserMessage: text)
+        session.send(text: text, context: modelContext)
     }
 
     private var unconfiguredContent: some View {
@@ -307,11 +683,66 @@ struct AIAssistantView: View {
     }
 }
 
+private struct AIThinkingView: View {
+    let thinking: AIThinkingProcess
+    let onToggleCollapse: () -> Void
+
+    var body: some View {
+        if !thinking.isFinished {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(thinking.summary.isEmpty ? "正在深度思考…" : thinking.summary)
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.blue)
+                    .lineLimit(2)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(AppTheme.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityIdentifier("ai-thinking-streaming")
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Button(action: onToggleCollapse) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "lightbulb.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(AppTheme.secondaryText)
+                        Text(thinking.isCollapsed ? "已完成思考 ▾" : "思考摘要 ▴")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppTheme.secondaryText)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.secondary.opacity(0.1), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ai-thinking-toggle")
+
+                if !thinking.isCollapsed {
+                    Text(thinking.summary)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                        .accessibilityIdentifier("ai-thinking-expanded-summary")
+                }
+            }
+        }
+    }
+}
+
 private struct AITransactionCardView: View {
     let snapshot: AITransactionSnapshot
     let action: AITransactionCardAction
     var onEdit: (() -> Void)?
     var onUndo: (() -> Void)?
+    var onSelectCategory: ((String, String?) -> Void)?
+    var onSelectAccount: ((UUID) -> Void)?
+    var rootCategories: [TransactionCategorySnapshot] = []
+    var childrenOfCategory: ((TransactionCategorySnapshot) -> [TransactionCategorySnapshot])?
+    var selectableAccounts: [TransactionAccountSnapshot] = []
 
     private var tint: Color {
         switch snapshot.kind {
@@ -322,33 +753,81 @@ private struct AITransactionCardView: View {
         }
     }
 
+    private var signPrefix: String {
+        switch snapshot.kind {
+        case .expense: "-"
+        case .income, .refund: "+"
+        default: ""
+        }
+    }
+
+    private var isInteractive: Bool {
+        action == .created || action == .updated
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(action.title, systemImage: iconName)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(action == .deleted ? AppTheme.secondaryText : tint)
+                HStack(spacing: 4) {
+                    Image(systemName: iconName)
+                        .font(.caption.weight(.bold))
+                    Text(action.title)
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(action == .deleted ? AppTheme.secondaryText : tint)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background((action == .deleted ? AppTheme.secondaryText : tint).opacity(0.1), in: Capsule())
+
                 Spacer()
+
                 Text(Self.dateFormatter.string(from: snapshot.occurredAt))
                     .font(.caption2)
                     .foregroundStyle(AppTheme.secondaryText)
             }
-            Text(snapshot.formattedAmount)
-                .font(.custom("DINAlternate-Bold", size: 26, relativeTo: .title2))
-                .foregroundStyle(action == .deleted ? AppTheme.secondaryText : tint)
+
+            HStack(alignment: .center, spacing: 10) {
+                TransactionCategoryIconView(
+                    categoryName: snapshot.categoryName,
+                    sourceIdentifier: snapshot.categorySourceIdentifier,
+                    kind: snapshot.kind
+                )
+                .frame(width: 32, height: 32)
+                .background(tint.opacity(0.12), in: Circle())
+
+                Text("\(signPrefix)\(MoneyValue.formatted(snapshot.amountMinor))")
+                    .font(.custom("DINAlternate-Bold", size: 28, relativeTo: .title2))
+                    .monospacedDigit()
+                    .foregroundStyle(action == .deleted ? AppTheme.secondaryText : tint)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("ai-card-amount")
+            }
+
             HStack(spacing: 8) {
-                pill(snapshot.categoryName)
-                pill(snapshot.accountDisplayText)
+                categoryPickerPill
+                accountPickerPill
             }
+
             if !snapshot.note.isEmpty {
-                Text(snapshot.note)
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.secondaryText)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Image(systemName: "text.bubble")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.secondaryText)
+                    Text(snapshot.note)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .lineLimit(2)
+                }
             }
+
             if onEdit != nil || onUndo != nil {
+                Divider()
+                    .padding(.vertical, 2)
+
                 HStack(spacing: 16) {
                     if let onEdit {
                         cardButton("编辑", systemImage: "pencil", action: onEdit)
+                            .accessibilityIdentifier("ai-card-edit-button")
                     }
                     if let onUndo {
                         cardButton(
@@ -356,14 +835,113 @@ private struct AITransactionCardView: View {
                             systemImage: "arrow.uturn.backward",
                             action: onUndo
                         )
+                        .accessibilityIdentifier("ai-card-undo-button")
                     }
                 }
             }
         }
         .padding(14)
-        .frame(width: 240, alignment: .leading)
-        .background(.white, in: RoundedRectangle(cornerRadius: AppTheme.cardRadius))
+        .frame(maxWidth: 320, alignment: .leading)
+        .background(.white, in: RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous))
+        .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
         .opacity(action == .deleted ? 0.65 : 1)
+    }
+
+    @ViewBuilder
+    private var categoryPickerPill: some View {
+        if isInteractive && !rootCategories.isEmpty {
+            Menu {
+                ForEach(rootCategories) { root in
+                    let children = childrenOfCategory?(root) ?? []
+                    if children.isEmpty {
+                        Button {
+                            onSelectCategory?(root.name, root.sourceIdentifier)
+                        } label: {
+                            if root.name == snapshot.categoryName {
+                                Label(root.name, systemImage: "checkmark")
+                            } else {
+                                Text(root.name)
+                            }
+                        }
+                    } else {
+                        Menu(root.name) {
+                            Button {
+                                onSelectCategory?(root.name, root.sourceIdentifier)
+                            } label: {
+                                if root.name == snapshot.categoryName {
+                                    Label("全部 \(root.name)", systemImage: "checkmark")
+                                } else {
+                                    Text("全部 \(root.name)")
+                                }
+                            }
+                            ForEach(children) { child in
+                                Button {
+                                    onSelectCategory?(child.name, child.sourceIdentifier)
+                                } label: {
+                                    if child.name == snapshot.categoryName {
+                                        Label(child.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(child.name)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(snapshot.categoryName)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.primary)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(AppTheme.secondaryText)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(AppTheme.canvas, in: Capsule())
+            }
+            .accessibilityIdentifier("ai-card-category-picker")
+        } else {
+            pill(snapshot.categoryName)
+        }
+    }
+
+    @ViewBuilder
+    private var accountPickerPill: some View {
+        if isInteractive && !selectableAccounts.isEmpty && snapshot.kind != .transfer {
+            Menu {
+                ForEach(selectableAccounts) { account in
+                    Button {
+                        onSelectAccount?(account.id)
+                    } label: {
+                        if account.id == snapshot.sourceAccountID || account.name == snapshot.accountDisplayText {
+                            Label("\(account.name)（\(account.typeName)）", systemImage: "checkmark")
+                        } else {
+                            Text("\(account.name)（\(account.typeName)）")
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "creditcard.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(AppTheme.secondaryText)
+                    Text(snapshot.accountDisplayText)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.primary)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(AppTheme.secondaryText)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(AppTheme.canvas, in: Capsule())
+            }
+            .accessibilityIdentifier("ai-card-account-picker")
+        } else {
+            pill(snapshot.accountDisplayText)
+        }
     }
 
     private var iconName: String {
@@ -379,7 +957,7 @@ private struct AITransactionCardView: View {
             .font(.caption2.weight(.medium))
             .foregroundStyle(AppTheme.secondaryText)
             .padding(.horizontal, 8)
-            .padding(.vertical, 3)
+            .padding(.vertical, 4)
             .background(AppTheme.canvas, in: Capsule())
             .lineLimit(1)
     }
@@ -723,5 +1301,189 @@ struct AIProviderEditorView: View {
                 isTesting = false
             }
         }
+    }
+}
+
+private struct AIBatchTransactionCardView: View {
+    let id: UUID
+    let snapshots: [AITransactionSnapshot]
+    let action: AITransactionCardAction
+    let isExpanded: Bool
+    let onToggleExpand: () -> Void
+    let onUndo: () -> Void
+    let onEdit: (AITransactionSnapshot) -> Void
+
+    private var totalExpenseMinor: Int64 {
+        snapshots.filter { $0.kind == .expense }.reduce(0) { $0 + $1.amountMinor }
+    }
+    private var totalIncomeMinor: Int64 {
+        snapshots.filter { $0.kind == .income || $0.kind == .refund }.reduce(0) { $0 + $1.amountMinor }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Header
+            HStack {
+                HStack(spacing: 5) {
+                    Image(systemName: action == .deleted ? "trash.fill" : "square.stack.3d.up.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(action == .deleted ? AppTheme.secondaryText : AppTheme.blue)
+                    Text(action == .deleted ? "已批量撤销" : "批量记账")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(action == .deleted ? AppTheme.secondaryText : AppTheme.blue)
+                    Text("共 \(snapshots.count) 笔")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.secondaryText)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background((action == .deleted ? AppTheme.secondaryText : AppTheme.blue).opacity(0.1), in: Capsule())
+
+                Spacer()
+
+                Button(action: onToggleExpand) {
+                    HStack(spacing: 3) {
+                        Text(isExpanded ? "收起" : "展开明细")
+                            .font(.caption.weight(.medium))
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .foregroundStyle(AppTheme.blue)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("batch-card-toggle-expand")
+            }
+
+            // Summary metrics
+            HStack(spacing: 12) {
+                if totalExpenseMinor > 0 {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text("支出")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.secondaryText)
+                        Text("-\(MoneyValue.formatted(totalExpenseMinor))")
+                            .font(.custom("DINAlternate-Bold", size: 20))
+                            .foregroundStyle(action == .deleted ? AppTheme.secondaryText : AppTheme.expense)
+                    }
+                }
+                if totalIncomeMinor > 0 {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text("收入")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.secondaryText)
+                        Text("+\(MoneyValue.formatted(totalIncomeMinor))")
+                            .font(.custom("DINAlternate-Bold", size: 20))
+                            .foregroundStyle(action == .deleted ? AppTheme.secondaryText : AppTheme.income)
+                    }
+                }
+            }
+
+            Divider()
+
+            // Transactions list
+            let displayItems = isExpanded ? snapshots : Array(snapshots.prefix(2))
+            VStack(spacing: 8) {
+                ForEach(displayItems) { snapshot in
+                    HStack(spacing: 8) {
+                        TransactionCategoryIconView(
+                            categoryName: snapshot.categoryName,
+                            sourceIdentifier: snapshot.categorySourceIdentifier,
+                            kind: snapshot.kind
+                        )
+                        .frame(width: 26, height: 26)
+                        .background((snapshot.kind == .expense ? AppTheme.expense : AppTheme.income).opacity(0.12), in: Circle())
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 4) {
+                                Text(snapshot.categoryName)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                if !snapshot.accountDisplayText.isEmpty {
+                                    Text(snapshot.accountDisplayText)
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(AppTheme.secondaryText)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Color(hex: "F2F2F7"), in: Capsule())
+                                }
+                            }
+                            if !snapshot.note.isEmpty {
+                                Text(snapshot.note)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(AppTheme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        Spacer()
+
+                        Text(snapshot.formattedAmount)
+                            .font(.custom("DINAlternate-Bold", size: 15))
+                            .foregroundStyle(action == .deleted ? AppTheme.secondaryText : (snapshot.kind == .expense ? AppTheme.expense : AppTheme.income))
+
+                        if isExpanded && action != .deleted {
+                            Button {
+                                onEdit(snapshot)
+                            } label: {
+                                Image(systemName: "pencil")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(AppTheme.secondaryText)
+                                    .padding(4)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 1)
+                }
+
+                if !isExpanded && snapshots.count > 2 {
+                    Button(action: onToggleExpand) {
+                        Text("还有 \(snapshots.count - 2) 笔流水，点击展开…")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(AppTheme.blue)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.top, 2)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Divider()
+
+            // Bottom action row
+            HStack {
+                Text(action.title)
+                    .font(.caption2)
+                    .foregroundStyle(action == .deleted ? AppTheme.secondaryText : AppTheme.blue)
+
+                Spacer()
+
+                Button(action: onUndo) {
+                    HStack(spacing: 4) {
+                        Image(systemName: action == .deleted ? "arrow.uturn.forward" : "arrow.uturn.backward")
+                            .font(.system(size: 10, weight: .bold))
+                        Text(action == .deleted ? "恢复入账" : "全部撤销")
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(action == .deleted ? AppTheme.blue : AppTheme.destructive)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        (action == .deleted ? AppTheme.blue : AppTheme.destructive).opacity(0.08),
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("batch-card-undo-button")
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: 320, alignment: .leading)
+        .background(.white, in: RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous)
+                .stroke(Color.black.opacity(0.06), lineWidth: 1)
+        )
+        .accessibilityIdentifier("batch-transaction-card")
     }
 }

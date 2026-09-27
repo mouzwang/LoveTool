@@ -21,6 +21,7 @@ struct AccountsView: View {
     }
 
     var body: some View {
+        let accountsByGroup = AccountGrouping.group(accounts)
         let includedBalances = accounts
             .filter(\.includesInNetWorth)
             .map { $0.currentBalanceMinor ?? $0.openingBalanceMinor }
@@ -99,7 +100,7 @@ struct AccountsView: View {
                     } else {
                         LazyVStack(spacing: 20) {
                             ForEach(groupOrder) { group in
-                                let groupAccounts = accounts.filter { $0.group == group }
+                                let groupAccounts = accountsByGroup[group] ?? []
                                 if !groupAccounts.isEmpty {
                                     AccountGroupSection(
                                         group: group,
@@ -151,6 +152,12 @@ struct AccountsView: View {
                 GlobalSearchView()
             }
         }
+    }
+}
+
+enum AccountGrouping {
+    static func group(_ accounts: [Account]) -> [AccountGroup: [Account]] {
+        Dictionary(grouping: accounts, by: \Account.group)
     }
 }
 
@@ -262,13 +269,6 @@ private struct BorrowCard: View {
     }
 }
 
-private struct AccountDetailScrollOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
 private struct AccountDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -277,63 +277,22 @@ private struct AccountDetailView: View {
     @State private var showsBalanceAdjustment = false
     @State private var showsBalanceInfoBanner = true
     @State private var saveError: String?
-    @State private var postingLimit = 300
+    @State private var postingLimit = 500
     @State private var showsPostings = false
     @Environment(TransactionComposer.self) private var composer
     let account: Account
     @State private var showsAIAssistant = false
     @State private var aiSession: AIAssistantSession
 
-    @State private var isScrolling = false
-    @State private var scrollTask: Task<Void, Never>? = nil
-    @State private var lastScrollOffset: CGFloat = 0
-
     init(account: Account) {
         self.account = account
         _aiSession = State(initialValue: AIAssistantSession(defaultAccountID: account.id))
-    }
-
-    private func markScrolling() {
-        if !isScrolling {
-            withAnimation(.easeOut(duration: 0.15)) {
-                isScrolling = true
-            }
-        }
-        scheduleRestore()
-    }
-
-    private func handleScroll(offset: CGFloat) {
-        guard abs(offset - lastScrollOffset) > 1 else { return }
-        lastScrollOffset = offset
-        markScrolling()
-    }
-
-    private func scheduleRestore() {
-        scrollTask?.cancel()
-        scrollTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.2)) {
-                isScrolling = false
-            }
-        }
     }
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             ScrollView {
                 VStack(spacing: 16) {
-                    Color.clear
-                        .frame(height: 0)
-                        .background(
-                            GeometryReader { proxy in
-                                Color.clear.preference(
-                                    key: AccountDetailScrollOffsetKey.self,
-                                    value: proxy.frame(in: .named("AccountDetailScroll")).minY
-                                )
-                            }
-                        )
-
                     accountCard
 
                     if showsBalanceInfoBanner {
@@ -365,7 +324,7 @@ private struct AccountDetailView: View {
                             currentBalanceMinor: account.currentBalanceMinor ?? account.openingBalanceMinor,
                             currencyCode: account.currencyCode,
                             limit: postingLimit,
-                            onLoadMore: { postingLimit += 300 }
+                            onLoadMore: { postingLimit += 500 }
                         )
                     } else {
                         AccountPostingsPlaceholder()
@@ -374,22 +333,9 @@ private struct AccountDetailView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 96)
             }
-            .coordinateSpace(name: "AccountDetailScroll")
-            .onPreferenceChange(AccountDetailScrollOffsetKey.self) { offset in
-                handleScroll(offset: offset)
-            }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 2)
-                    .onChanged { _ in
-                        markScrolling()
-                    }
-                    .onEnded { _ in
-                        scheduleRestore()
-                    }
-            )
             .background(AppTheme.canvas)
 
-            // Floating action buttons (Option B: Auto-dim to 15% on scroll)
+            // Floating action buttons
             VStack(spacing: 12) {
                 BookkeepingActionButton(isAI: true) {
                     showsAIAssistant = true
@@ -398,9 +344,6 @@ private struct AccountDetailView: View {
                     composer.presentNew(accountID: account.id)
                 }
             }
-            .opacity(isScrolling ? 0.15 : 1.0)
-            .scaleEffect(isScrolling ? 0.94 : 1.0)
-            .animation(.easeInOut(duration: 0.2), value: isScrolling)
             .padding(.trailing, 22)
             .padding(.bottom, 26)
         }
@@ -545,6 +488,11 @@ private struct AccountBalanceAdjustSheet: View {
                             Text("当前记录余额：\(MoneyValue.formatted(currentBalanceMinor, currencyCode: account.currencyCode))")
                                 .font(.system(size: 13))
                                 .foregroundStyle(.secondary)
+                            if account.openingBalanceMinor != 0 {
+                                Text("含期初余额：\(MoneyValue.formatted(account.openingBalanceMinor, currencyCode: account.currencyCode))")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                         Spacer()
                     }
@@ -772,6 +720,9 @@ private struct AccountEditView: View {
 
             Section {
                 LabeledContent("账户余额", value: MoneyValue.formatted(account.currentBalanceMinor ?? account.openingBalanceMinor))
+                if account.openingBalanceMinor != 0 {
+                    LabeledContent("期初余额", value: MoneyValue.formatted(account.openingBalanceMinor, currencyCode: account.currencyCode))
+                }
                 LabeledContent("账户币种", value: account.currencyCode == "CNY" ? "人民币 (CNY)" : account.currencyCode)
                 Toggle("计入总资产", isOn: $includesInNetWorth)
             }
@@ -867,6 +818,37 @@ private struct AccountPostingsPlaceholder: View {
     }
 }
 
+private enum AccountDateFormats {
+    static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale.current
+        formatter.timeStyle = .short
+        formatter.dateStyle = .none
+        return formatter
+    }()
+
+    static let daySectionFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale.current
+        formatter.setLocalizedDateFormatFromTemplate("MMddEEEE")
+        return formatter
+    }()
+
+    static let monthTitleFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale.current
+        formatter.setLocalizedDateFormatFromTemplate("yyyyMM")
+        return formatter
+    }()
+
+    static let monthRangeDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale.current
+        formatter.setLocalizedDateFormatFromTemplate("MMdd")
+        return formatter
+    }()
+}
+
 private struct AccountPostingItem: Identifiable, Sendable {
     let id: UUID
     let posting: Posting
@@ -881,6 +863,8 @@ private struct AccountPostingItem: Identifiable, Sendable {
     let isPositive: Bool
     let refundedMinor: Int64
     let sourceIdentifier: String?
+    let originalAmountText: String?
+    let discountText: String?
 }
 
 private struct AccountDaySection: Identifiable {
@@ -903,12 +887,18 @@ private struct AccountMonthSection: Identifiable {
 }
 
 private struct AccountPostingsSection: View {
+    @Environment(\.modelContext) private var modelContext
     @Environment(RowSwipeController.self) private var swipeController
     @Query private var postings: [Posting]
     @State private var selectedPosting: Posting?
+    @State private var copyingEntry: LedgerEntry?
+    @State private var refundingEntry: LedgerEntry?
+    @State private var deletingPosting: Posting?
+    @State private var alertMessage: String?
     @State private var userToggledMonths: [Date: Bool] = [:]
     @State private var isPrefetching = false
     @State private var sections: [AccountMonthSection] = []
+    @State private var itemCache: [UUID: AccountPostingItem] = [:]
 
     let currentBalanceMinor: Int64
     let currencyCode: String
@@ -980,9 +970,12 @@ private struct AccountPostingsSection: View {
                 }
                 let items = sortedPostings.map { posting -> AccountPostingItem in
                     let bal = runningBalances[posting.id] ?? currentBalanceMinor
+                    if let cached = itemCache[posting.id], cached.balanceMinor == bal {
+                        return cached
+                    }
                     let k = EntryKind(rawValue: posting.entryKindRaw ?? "") ?? .expense
                     let catName = posting.entryCategoryName?.isEmpty == false ? (posting.entryCategoryName ?? "") : k.title
-                    let time = (posting.occurredAt ?? posting.createdAt).formatted(date: .omitted, time: .shortened)
+                    let time = AccountDateFormats.timeFormatter.string(from: posting.occurredAt ?? posting.createdAt)
                     let sign = posting.amountMinor > 0 ? "+" : ""
                     let amtStr = "\(sign)\(MoneyValue.formatted(posting.amountMinor, currencyCode: currencyCode))"
                     let balStr = "余额：\(MoneyValue.formatted(bal, currencyCode: currencyCode))"
@@ -1001,7 +994,19 @@ private struct AccountPostingsSection: View {
                         refunded = 0
                     }
 
-                    return AccountPostingItem(
+                    var originalAmountText: String? = nil
+                    var discountText: String? = nil
+                    if let entry = posting.entry {
+                        let amount = abs(posting.amountMinor)
+                        if let orig = entry.originalAmountMinor, orig > amount {
+                            originalAmountText = MoneyValue.formatted(orig, currencyCode: currencyCode)
+                        }
+                        if let disc = entry.discountMinor, disc > 0 {
+                            discountText = "优惠 \(MoneyValue.formatted(disc, currencyCode: currencyCode))"
+                        }
+                    }
+
+                    let item = AccountPostingItem(
                         id: posting.id,
                         posting: posting,
                         balanceMinor: bal,
@@ -1014,18 +1019,24 @@ private struct AccountPostingsSection: View {
                         balanceText: balStr,
                         isPositive: posting.amountMinor > 0,
                         refundedMinor: refunded,
-                        sourceIdentifier: posting.entry?.categorySourceIdentifier
+                        sourceIdentifier: posting.entry?.categorySourceIdentifier,
+                        originalAmountText: originalAmountText,
+                        discountText: discountText
                     )
+                    itemCache[posting.id] = item
+                    return item
                 }
                 let dayOutflow = -dayPostings.filter { $0.amountMinor < 0 }.reduce(0) { $0 + $1.amountMinor }
                 let outflowStr = dayOutflow > 0 ? "流出: \(MoneyValue.formatted(dayOutflow, currencyCode: currencyCode))" : nil
-                let dateStr = date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).weekday())
+                let dateStr = AccountDateFormats.daySectionFormatter.string(from: date)
                 return AccountDaySection(date: date, dateText: dateStr, outflowText: outflowStr, items: items)
             }
             .sorted { $0.date > $1.date }
 
-            let monthTitleStr = interval.start.formatted(.dateTime.year().month(.twoDigits))
-            let rangeStr = "\(interval.start.formatted(.dateTime.month(.twoDigits).day(.twoDigits))) - \(interval.end.addingTimeInterval(-1).formatted(.dateTime.month(.twoDigits).day(.twoDigits)))"
+            let monthTitleStr = AccountDateFormats.monthTitleFormatter.string(from: interval.start)
+            let rangeStart = AccountDateFormats.monthRangeDateFormatter.string(from: interval.start)
+            let rangeEnd = AccountDateFormats.monthRangeDateFormatter.string(from: interval.end.addingTimeInterval(-1))
+            let rangeStr = "\(rangeStart) - \(rangeEnd)"
             let outflowFormatted = MoneyValue.formatted(outflow, currencyCode: currencyCode)
             let inflowFormatted = MoneyValue.formatted(inflow, currencyCode: currencyCode)
 
@@ -1092,6 +1103,27 @@ private struct AccountPostingsSection: View {
                         },
                         onSelectPosting: { posting in
                             selectedPosting = posting
+                        },
+                        onCopy: { posting in
+                            if let entry = posting.entry {
+                                copyingEntry = entry
+                            } else {
+                                alertMessage = "找不到对应流水"
+                            }
+                        },
+                        onRefund: { posting in
+                            if let entry = posting.entry {
+                                if entry.kind == .expense {
+                                    refundingEntry = entry
+                                } else {
+                                    alertMessage = entry.kind == .refund ? "退款记录不能再退款" : "只能对支出账单退款"
+                                }
+                            } else {
+                                alertMessage = "找不到对应流水"
+                            }
+                        },
+                        onDelete: { posting in
+                            deletingPosting = posting
                         }
                     )
                     .onAppear {
@@ -1102,17 +1134,14 @@ private struct AccountPostingsSection: View {
                 }
 
                 if hasMore {
-                    Button(action: triggerPrefetch) {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("加载更多历史流水...")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(Color(hex: "A1A2A5"))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 16)
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在载入历史流水...")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(hex: "B0B1B3"))
                     }
-                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
                     .onAppear {
                         triggerPrefetch()
                     }
@@ -1128,11 +1157,56 @@ private struct AccountPostingsSection: View {
         .navigationDestination(item: $selectedPosting) { posting in
             AccountPostingDestination(posting: posting)
         }
+        .sheet(item: $copyingEntry) { entry in
+            TransactionEditorView(template: entry)
+        }
+        .sheet(item: $refundingEntry) { entry in
+            RefundEditorSheet(entry: entry) {}
+        }
+        .confirmationDialog("确定删除这笔流水？", isPresented: Binding(
+            get: { deletingPosting != nil },
+            set: { if !$0 { deletingPosting = nil } }
+        ), titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                if let entry = deletingPosting?.entry {
+                    do {
+                        try TransactionWriter.delete(entry, in: modelContext)
+                        itemCache.removeAll()
+                    } catch {
+                        alertMessage = error.localizedDescription
+                    }
+                }
+                deletingPosting = nil
+            }
+            Button("取消", role: .cancel) { deletingPosting = nil }
+        } message: {
+            Text("删除后账户余额会同步恢复。")
+        }
+        .alert("提示", isPresented: Binding(
+            get: { alertMessage != nil },
+            set: { if !$0 { alertMessage = nil } }
+        )) {
+            Button("好", role: .cancel) { alertMessage = nil }
+        } message: {
+            Text(alertMessage ?? "")
+        }
         .onAppear {
             updateSections()
         }
         .onChange(of: selectedPosting) { _, posting in
             if posting != nil { swipeController.closeAll() }
+        }
+        .onChange(of: copyingEntry) { oldVal, newVal in
+            if oldVal != nil && newVal == nil {
+                itemCache.removeAll()
+                updateSections()
+            }
+        }
+        .onChange(of: refundingEntry) { oldVal, newVal in
+            if oldVal != nil && newVal == nil {
+                itemCache.removeAll()
+                updateSections()
+            }
         }
         .onChange(of: limit) { _, _ in
             isPrefetching = false
@@ -1144,6 +1218,7 @@ private struct AccountPostingsSection: View {
         }
         .onChange(of: currentBalanceMinor) { _, _ in
             isPrefetching = false
+            itemCache.removeAll()
             updateSections()
         }
     }
@@ -1154,6 +1229,9 @@ private struct AccountMonthCard: View {
     let expanded: Bool
     let onToggle: () -> Void
     let onSelectPosting: (Posting) -> Void
+    let onCopy: (Posting) -> Void
+    let onRefund: (Posting) -> Void
+    let onDelete: (Posting) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1166,28 +1244,32 @@ private struct AccountMonthCard: View {
             )
 
             if expanded {
-                ForEach(section.daySections) { dayGroup in
-                    HStack {
-                        Text(dayGroup.dateText)
-                        Spacer()
-                        if let outflow = dayGroup.outflowText {
-                            Text(outflow)
+                VStack(spacing: 0) {
+                    ForEach(section.daySections) { dayGroup in
+                        HStack {
+                            Text(dayGroup.dateText)
+                            Spacer()
+                            if let outflow = dayGroup.outflowText {
+                                Text(outflow)
+                            }
                         }
-                    }
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Color(hex: "FAFAFA"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(Color(hex: "FAFAFA"))
 
-                    ForEach(dayGroup.items) { item in
-                        SwipeableAccountPostingRow(
-                            item: item
-                        ) {
-                            onSelectPosting(item.posting)
-                        }
-                        if item.id != dayGroup.items.last?.id {
-                            Divider().padding(.leading, 62)
+                        ForEach(dayGroup.items) { item in
+                            SwipeableAccountPostingRow(
+                                item: item,
+                                onOpen: { onSelectPosting(item.posting) },
+                                onCopy: { onCopy(item.posting) },
+                                onRefund: { onRefund(item.posting) },
+                                onDelete: { onDelete(item.posting) }
+                            )
+                            if item.id != dayGroup.items.last?.id {
+                                Divider().padding(.leading, 62)
+                            }
                         }
                     }
                 }
@@ -1237,16 +1319,13 @@ private struct AccountMonthCard: View {
 }
 
 private struct SwipeableAccountPostingRow: View {
-    @Environment(\.modelContext) private var modelContext
     @State private var offset: CGFloat = 0
     @State private var isDragging = false
-    @State private var showsCopyEditor = false
-    @State private var showsRefund = false
-    @State private var showsDeleteConfirmation = false
-    @State private var refundUnavailableMessage: String?
-    @State private var errorMessage: String?
     let item: AccountPostingItem
     let onOpen: () -> Void
+    let onCopy: () -> Void
+    let onRefund: () -> Void
+    let onDelete: () -> Void
 
     private let actionWidth: CGFloat = 64
     private var maximumOffset: CGFloat { actionWidth * 3 }
@@ -1256,28 +1335,16 @@ private struct SwipeableAccountPostingRow: View {
             LedgerRowSwipeActions(
                 actionWidth: actionWidth,
                 onCopy: {
-                    if item.posting.entry != nil {
-                        showsCopyEditor = true
-                    } else {
-                        errorMessage = "找不到对应流水"
-                    }
                     offset = 0
+                    onCopy()
                 },
                 onRefund: {
-                    if let entry = item.posting.entry {
-                        if entry.kind == .expense {
-                            showsRefund = true
-                        } else {
-                            refundUnavailableMessage = entry.kind == .refund ? "退款记录不能再退款" : "只能对支出账单退款"
-                        }
-                    } else {
-                        errorMessage = "找不到对应流水"
-                    }
                     offset = 0
+                    onRefund()
                 },
                 onDelete: {
-                    showsDeleteConfirmation = true
                     offset = 0
+                    onDelete()
                 }
             )
         } content: {
@@ -1292,44 +1359,10 @@ private struct SwipeableAccountPostingRow: View {
                 }
         }
         .clipped()
-        .sheet(isPresented: $showsCopyEditor) {
-            if let entry = item.posting.entry { TransactionEditorView(template: entry) }
-        }
-        .sheet(isPresented: $showsRefund) {
-            if let entry = item.posting.entry { RefundEditorSheet(entry: entry) {} }
-        }
-        .confirmationDialog("确定删除这笔流水？", isPresented: $showsDeleteConfirmation, titleVisibility: .visible) {
-            Button("删除", role: .destructive, action: deleteEntry)
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("删除后账户余额会同步恢复。")
-        }
-        .alert("无法退款", isPresented: Binding(
-            get: { refundUnavailableMessage != nil },
-            set: { if !$0 { refundUnavailableMessage = nil } }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(refundUnavailableMessage ?? "")
-        }
-        .alert("操作失败", isPresented: Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "")
-        }
     }
 
     private func close() {
         withAnimation(.snappy(duration: 0.18)) { offset = 0 }
-    }
-
-    private func deleteEntry() {
-        guard let entry = item.posting.entry else { return }
-        do { try TransactionWriter.delete(entry, in: modelContext) }
-        catch { errorMessage = error.localizedDescription }
     }
 }
 
@@ -1377,16 +1410,35 @@ private struct AccountPostingRow: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
+                if let discount = item.discountText {
+                    Text(discount)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color(hex: "A5A6A8"))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color(hex: "F1F1F2"), in: RoundedRectangle(cornerRadius: 4))
+                }
                 if item.refundedMinor > 0 {
                     Text("已退款 \(MoneyValue.formatted(item.refundedMinor))")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(AppTheme.expense)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(AppTheme.expense.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
                 }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 3) {
-                Text(item.amountText)
-                    .font(.system(size: 16, weight: .medium))
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if let original = item.originalAmountText {
+                        Text(original)
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(Color(hex: "A5A6A8"))
+                            .strikethrough(true, color: Color(hex: "A5A6A8"))
+                    }
+                    Text(item.amountText)
+                        .font(.system(size: 16, weight: .medium))
+                }
                 Text(item.balanceText)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)

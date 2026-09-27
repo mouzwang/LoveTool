@@ -35,7 +35,10 @@ struct AILedgerToolExecutor {
                         "category_name": ["type": "string", "description": "分类名称，可填写子分类名，或父分类/子分类路径，例如 请客、人情费用/请客"],
                         "account_name": ["type": "string", "description": "账户名称，需来自用户已有账户"],
                         "destination_account_name": ["type": "string", "description": "转账时的目标账户"],
-                        "note": ["type": "string", "description": "备注"],
+                        "note": [
+                            "type": "string",
+                            "description": "流水备注。必须主动提炼用户提及的具体事物、用途、商户或场景（如：生活费、咖啡、打车、超市买菜等），不要随意置空"
+                        ],
                         "occurred_at": ["type": "string", "description": "发生时间，ISO8601，缺省为现在"]
                     ],
                     "required": ["kind", "amount", "account_name", "occurred_at"]
@@ -116,6 +119,28 @@ struct AILedgerToolExecutor {
                     "required": ["kind"]
                 ]
             ]
+        ],
+        [
+            "type": "function",
+            "function": [
+                "name": "ask_clarification",
+                "description": "当关键记账要素（如支付账户、分类等）缺失或模糊时，向用户发起追问并提供 2~4 个选项供用户直接点选。不要用于已经明确要素的记账。",
+                "parameters": [
+                    "type": "object",
+                    "properties": [
+                        "question": [
+                            "type": "string",
+                            "description": "向用户询问的问题，例如：请问这笔 35 元是使用哪个账户支付的？"
+                        ],
+                        "options": [
+                            "type": "array",
+                            "items": ["type": "string"],
+                            "description": "提供给用户的推荐选项列表（2~4个），例如 [\"微信钱包\", \"支付宝\", \"招商银行\"]"
+                        ]
+                    ],
+                    "required": ["question", "options"]
+                ]
+            ]
         ]
     ]
 
@@ -140,6 +165,8 @@ struct AILedgerToolExecutor {
                 return listAccounts()
             case "list_categories":
                 return try listCategories(arguments: arguments)
+            case "ask_clarification":
+                return askClarification(arguments: arguments)
             default:
                 return failure("未知工具：\(name)")
             }
@@ -179,7 +206,7 @@ struct AILedgerToolExecutor {
             occurredAt: occurredAt,
             sourceAccount: account,
             destinationAccount: destination,
-            ledger: account.ledger
+            ledger: account.ledger ?? ActiveLedgerManager.shared.activeLedger(in: context)
         )
         let entry = try TransactionWriter.save(draft: draft, in: context)
         return AIToolExecutionResult(
@@ -355,11 +382,27 @@ struct AILedgerToolExecutor {
         )
     }
 
+    private func askClarification(arguments: [String: Any]) -> AIToolExecutionResult {
+        let question = arguments["question"] as? String ?? "请选择："
+        let options = arguments["options"] as? [String] ?? []
+        let payload: [String: Any] = [
+            "ok": true,
+            "question": question,
+            "options": options
+        ]
+        return AIToolExecutionResult(
+            payloadJSON: Self.encodeJSON(payload),
+            snapshot: nil,
+            action: nil
+        )
+    }
+
     // MARK: - System Prompt
 
     func systemPrompt(defaultAccountID: UUID? = nil) -> String {
         let allAccounts = (try? context.fetch(FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
-        let accounts = allAccounts.filter { !$0.isArchived && $0.isSelectable }
+        let selectableAccounts = allAccounts.filter { !$0.isArchived && $0.isSelectable }
+        let accounts = AIOptionExtractor.rankAccountsByUsage(accounts: selectableAccounts, context: context)
         let accountList = accounts.map { "- \($0.name)（\($0.typeName)）" }.joined(separator: "\n")
 
         let categories = (try? context.fetch(
@@ -389,12 +432,14 @@ struct AILedgerToolExecutor {
         return """
         你是记账 App 内置的 AI 记账助手，当前时间：\(nowText)。
         你通过调用工具帮用户记账：创建、修改、删除、查询流水。请遵守：
-        1. 用户的记账意图要立刻调用工具执行，不要反复确认；金额、账户或分类无法确定时才追问。
+        1. 用户的记账意图要立刻调用工具执行，不要反复确认；金额、账户或分类无法确定时，调用 ask_clarification 工具提供 2~4 个选项供用户点选，或直接提问并在问句中列出选项。
         2. account_name 必须使用用户已有账户名（见下方账户列表），category_name 必须优先使用下方分类路径中的名称。用户说出子分类时，必须选择对应子分类，不能只选择父分类或其他相近分类。
-        3. 金额单位是元。用户明确说出日期或时间时，必须把换算后的完整时间写入 occurred_at，不能省略；使用 ISO8601 格式并保留时区偏移，例如 2026-09-06T20:30:00+08:00。只有用户没有指定时间时才省略 occurred_at。
-        4. 查询类请求先调用 query_transactions，再用中文总结结果。
-        5. 回复简洁自然，成功创建后向用户简述金额、分类、账户和备注。
-        6. 用中文回复。
+        3. 备注提炼原则（重要）：必须主动从用户的表述中提炼具体事物、用途、商户、对象或场景并填入 note 备注（例如用户说“今天花费的生活费” -> note 填“生活费”；“公司楼下买咖啡” -> note 填“公司楼下咖啡”；“给妈妈买了件衣服” -> note 填“给妈妈买衣服”；“打车去高铁站” -> note 填“打车去高铁站”）。除非用户输入纯粹只有数字和分类名称（如仅说“午饭 30”），只要包含场景、用途或具体描述，务必提炼写入 note，严禁留空丢弃用户的描述信息。
+        4. 金额单位是元。用户明确说出日期或时间时，必须把换算后的完整时间写入 occurred_at，不能省略；使用 ISO8601 格式并保留时区偏移，例如 2026-09-06T20:30:00+08:00。只有用户没有指定时间时才省略 occurred_at。
+        5. 查询类请求先调用 query_transactions，再用中文总结结果。
+        6. 回复简洁自然，成功创建后向用户简述金额、分类、账户和备注。
+        7. 用中文回复。
+        8. 批量记账原则：当用户在一句话中提供多笔消费或收入时（例如“中午吃快餐 30 支付宝，下午咖啡 18 微信，晚上打车 25 招行”），必须连续调用多次 create_transaction 工具分别创建每一笔流水，一次性完成批量入账，不要只记第一笔。
 
         \(accountContext)
 

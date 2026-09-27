@@ -2,7 +2,6 @@ import Foundation
 import SQLite3
 import SwiftData
 
-@MainActor
 enum AppBootstrapper {
     private static let accountStatusSemanticsRepairKey = "icost.account-status-semantics.v1"
     private static let transactionIntegrityRepairKey = "icost.transaction-integrity.v2"
@@ -10,7 +9,15 @@ enum AppBootstrapper {
     private static let accountGroupRepairKey = "icost.account-groups.v2"
     private static let expenseIncomeColorsRepairKey = "icost.expense-income-colors.v1"
 
-    static func prepare(in context: ModelContext) async {
+    static func prepare(in container: ModelContainer) async {
+        await Task.detached(priority: .userInitiated) {
+            let context = ModelContext(container)
+            context.autosaveEnabled = false
+            prepareSynchronously(in: context)
+        }.value
+    }
+
+    private static func prepareSynchronously(in context: ModelContext) {
         do {
             let isUITestingReset = ProcessInfo.processInfo.arguments.contains("-ui-testing-reset")
             if !isUITestingReset {
@@ -108,10 +115,108 @@ enum AppBootstrapper {
             }
 
             try context.save()
+
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-ui-testing-performance-fixture") {
+                try seedPerformanceFixture(in: context, ledger: ledger)
+            }
+            #endif
+
+            if isUITestingReset || ProcessInfo.processInfo.arguments.contains("-ui-testing-ai-mock") {
+                let mockProfile = AIProviderProfile(
+                    name: "测试模型",
+                    apiBaseURL: "https://api.openai.com/v1",
+                    apiKey: "sk-mock-key-for-ui-testing",
+                    modelName: "gpt-4o-mini"
+                )
+                AIProviderStore.saveProfiles([mockProfile], activeID: mockProfile.id)
+            }
         } catch {
             assertionFailure("初始化默认数据失败：\(error.localizedDescription)")
         }
     }
+
+    #if DEBUG
+    private static func seedPerformanceFixture(in context: ModelContext, ledger: Ledger) throws {
+        let accounts: [Account] = (0..<60).map { index in
+            let account = Account(
+                name: "性能账户\(index + 1)",
+                kind: index.isMultiple(of: 3) ? .mobileWallet : .debitCard,
+                group: AccountGroup.allCases[index % AccountGroup.allCases.count],
+                typeName: index.isMultiple(of: 3) ? "网络账户" : "储蓄卡",
+                systemSymbol: index.isMultiple(of: 3) ? "wallet.pass" : "creditcard",
+                colorHex: "568BFF",
+                openingBalanceMinor: 0,
+                currentBalanceMinor: 0,
+                sortOrder: index,
+                ledger: ledger
+            )
+            context.insert(account)
+            return account
+        }
+
+        let existingCategoryCount = (try? context.fetchCount(FetchDescriptor<LedgerCategory>())) ?? 0
+        if existingCategoryCount < 250 {
+            for index in existingCategoryCount..<250 {
+                context.insert(LedgerCategory(
+                    sourceIdentifier: "performance:category:\(index)",
+                    name: "性能分类\(index + 1)",
+                    kind: index.isMultiple(of: 7) ? .income : .expense,
+                    systemSymbol: "tag",
+                    colorHex: index.isMultiple(of: 7) ? "F66052" : "27C76F",
+                    sortOrder: index,
+                    ledger: ledger
+                ))
+            }
+        }
+        try context.save()
+
+        let calendar = Calendar(identifier: .gregorian)
+        let currentMonth = calendar.dateInterval(of: .month, for: .now)?.start ?? .now
+        var balances = Array(repeating: Int64.zero, count: accounts.count)
+
+        for index in 0..<18_000 {
+            let monthOffset = index < 1_200 ? 0 : -((index - 1_200) % 24)
+            let monthStart = calendar.date(byAdding: .month, value: monthOffset, to: currentMonth) ?? currentMonth
+            let dayOffset = index % 28
+            let secondOffset = (index * 37) % 86_400
+            let date = calendar.date(byAdding: .second, value: secondOffset, to:
+                calendar.date(byAdding: .day, value: dayOffset, to: monthStart) ?? monthStart
+            ) ?? monthStart
+            let isIncome = index.isMultiple(of: 7)
+            let kind: EntryKind = isIncome ? .income : .expense
+            let amount = Int64(100 + (index % 10_000))
+            let accountIndex = index % accounts.count
+            let account = accounts[accountIndex]
+            let entry = LedgerEntry(
+                sourceIdentifier: "performance:entry:\(index)",
+                categorySourceIdentifier: "performance:category:\(index % 250)",
+                kind: kind,
+                amountMinor: amount,
+                categoryName: "性能分类\((index % 250) + 1)",
+                accountDisplayText: account.name,
+                note: String(format: "性能流水-%05d", index),
+                occurredAt: date,
+                createdAt: date,
+                updatedAt: date,
+                ledger: ledger
+            )
+            context.insert(entry)
+            let postingAmount = isIncome ? amount : -amount
+            context.insert(Posting(amountMinor: postingAmount, createdAt: date, account: account, entry: entry))
+            balances[accountIndex] += postingAmount
+
+            if (index + 1).isMultiple(of: 1_000) {
+                try context.save()
+            }
+        }
+
+        for (index, account) in accounts.enumerated() {
+            account.currentBalanceMinor = balances[index]
+        }
+        try context.save()
+    }
+    #endif
 
     static func repairImportedAccountStatusSemanticsIfNeeded(
         in context: ModelContext,
@@ -296,6 +401,7 @@ enum AppBootstrapper {
         }
         defaults.set(true, forKey: expenseIncomeColorsRepairKey)
     }
+
 }
 
 enum PersistentStoreIntegrityRepair {

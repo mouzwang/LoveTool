@@ -84,15 +84,44 @@ enum AccountGroup: String, Codable, CaseIterable, Identifiable {
 
 enum AccountGroupStore {
     private static let defaultsKey = "icost.account-group-values.v1"
+    private static let cacheLock = NSLock()
+    private static var cachedStandardValues: [String: String]?
 
     static func rawValue(for accountID: UUID, defaults: UserDefaults = .standard) -> String? {
-        (defaults.dictionary(forKey: defaultsKey) as? [String: String])?[accountID.uuidString]
+        guard defaults === UserDefaults.standard else {
+            return (defaults.dictionary(forKey: defaultsKey) as? [String: String])?[accountID.uuidString]
+        }
+
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if cachedStandardValues == nil {
+            cachedStandardValues = (defaults.dictionary(forKey: defaultsKey) as? [String: String]) ?? [:]
+        }
+        return cachedStandardValues?[accountID.uuidString]
     }
 
     static func set(_ rawValue: String?, for accountID: UUID, defaults: UserDefaults = .standard) {
-        var values = (defaults.dictionary(forKey: defaultsKey) as? [String: String]) ?? [:]
-        values[accountID.uuidString] = rawValue
-        defaults.set(values, forKey: defaultsKey)
+        if defaults === UserDefaults.standard {
+            cacheLock.lock()
+            var values = cachedStandardValues
+                ?? (defaults.dictionary(forKey: defaultsKey) as? [String: String])
+                ?? [:]
+            values[accountID.uuidString] = rawValue
+            cachedStandardValues = values
+            defaults.set(values, forKey: defaultsKey)
+            cacheLock.unlock()
+        } else {
+            var values = (defaults.dictionary(forKey: defaultsKey) as? [String: String]) ?? [:]
+            values[accountID.uuidString] = rawValue
+            defaults.set(values, forKey: defaultsKey)
+        }
+    }
+
+    /// Tests and store resets can invalidate the process-local snapshot without touching persisted values.
+    static func invalidateCache() {
+        cacheLock.lock()
+        cachedStandardValues = nil
+        cacheLock.unlock()
     }
 }
 
