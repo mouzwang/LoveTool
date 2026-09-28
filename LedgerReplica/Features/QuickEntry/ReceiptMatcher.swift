@@ -64,8 +64,7 @@ enum ReceiptMatcher {
         let finalSourceIdentifier = matchedCategory?.sourceIdentifier
 
         // 3. Amount Minor
-        let amountDouble = parsed.amount ?? 0.0
-        let minor = Int64(round(amountDouble * 100))
+        let minor = parsed.amountCandidates.first?.amountMinor ?? 0
 
         // 4. Note
         let note = parsed.merchantName ?? ""

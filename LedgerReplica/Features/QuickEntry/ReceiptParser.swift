@@ -22,16 +22,24 @@ struct ParsedReceiptLine: Sendable {
 }
 
 struct ParsedReceipt: Sendable {
-    var amount: Double?
+    var amountCandidates: [ReceiptAmountCandidate] = []
     var merchantName: String?
     var rawPaymentMethod: String?
     var suggestedCategoryName: String?
     var recognizedLines: [ParsedReceiptLine] = []
 
     var formattedAmount: String {
-        guard let amount = amount else { return "0.00" }
-        return String(format: "%.2f", amount)
+        guard let amount = amountCandidates.first?.amountMinor else { return "0.00" }
+        return MoneyValue.decimalString(amount)
     }
+}
+
+struct ReceiptAmountCandidate: Codable, Sendable, Equatable {
+    let amountMinor: Int64
+    let score: Int
+    let evidence: String
+
+    var displayTitle: String { "¥\(MoneyValue.decimalString(amountMinor))" }
 }
 
 final class ReceiptParser: Sendable {
@@ -90,7 +98,7 @@ final class ReceiptParser: Sendable {
         var result = ParsedReceipt(recognizedLines: sorted)
 
         // 1. Amount Parsing
-        result.amount = extractAmount(from: sorted)
+        result.amountCandidates = extractAmounts(from: sorted)
 
         // 2. Payment Method (Account) Parsing
         result.rawPaymentMethod = extractPaymentMethod(from: sorted)
@@ -106,59 +114,50 @@ final class ReceiptParser: Sendable {
 
     // MARK: - Amount Extraction
 
-    private func extractAmount(from lines: [ParsedReceiptLine]) -> Double? {
-        // Find lines with high height (prominent headline font) or explicit amount patterns
-        struct AmountCandidate {
-            let amount: Double
-            let score: Double
-        }
+    private func extractAmounts(from lines: [ParsedReceiptLine]) -> [ReceiptAmountCandidate] {
+        let pattern = try! NSRegularExpression(pattern: "[¥￥\\-\\+]?\\s*([0-9]{1,6}(?:\\.[0-9]{1,2})?)")
+        let paidWords = ["实付", "付款金额", "支付金额", "扣款金额", "实际支付", "合计支付"]
+        let transactionWords = ["交易金额", "消费金额", "订单金额", "付款成功", "支付成功"]
+        let successLines = lines.filter { $0.text.contains("支付成功") || $0.text.contains("付款成功") || $0.text.contains("交易成功") }
+        let excludedWords = ["原价", "优惠", "折扣", "立减", "余额", "积分", "红包", "退款", "找零", "累计", "运费"]
+        var bestByAmount: [Int64: ReceiptAmountCandidate] = [:]
 
-        var candidates: [AmountCandidate] = []
-
-        let labeledPattern = try? NSRegularExpression(
-            pattern: "(?:实付|实付款|支付金额|付款金额|消费金额|扣款金额|交易金额|金额)[：:\\s]*[¥￥\\-\\+]?\\s*([0-9]+(?:\\.[0-9]{1,2})?)",
-            options: .caseInsensitive
-        )
-
-        let standalonePattern = try? NSRegularExpression(
-            pattern: "^[¥￥\\-\\+]?\\s*([0-9]{1,6}(?:\\.[0-9]{1,2})?)\\s*元?$",
-            options: .caseInsensitive
-        )
-
-        for line in lines {
+        for (index, line) in lines.enumerated() {
             let text = line.text
             let nsText = text as NSString
-            let fullRange = NSRange(location: 0, length: nsText.length)
+            let matches = pattern.matches(in: text, range: NSRange(location: 0, length: nsText.length))
+            for match in matches {
+                let raw = nsText.substring(with: match.range(at: 1))
+                guard let minor = MoneyValue.minorUnits(from: raw), minor > 0, minor < 100_000_000 else { continue }
+                // Standalone years, order numbers and timestamps are not amounts.
+                if !raw.contains("."), let year = Int(raw), (2020...2035).contains(year) { continue }
+                let left = text.prefix(upTo: String.Index(utf16Offset: match.range.location, in: text))
+                let near = String(left.suffix(12)) + text
+                let isCurrency = text.contains("¥") || text.contains("￥") || text.contains("元")
+                let isStandalone = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .range(of: "^[¥￥\\-\\+]?\\s*[0-9]{1,6}(?:\\.[0-9]{1,2})?\\s*元?$", options: .regularExpression) != nil
+                guard isCurrency || isStandalone || paidWords.contains(where: { near.contains($0) }) || transactionWords.contains(where: { near.contains($0) }) else { continue }
 
-            // Check explicit label
-            if let labeled = labeledPattern?.firstMatch(in: text, options: [], range: fullRange),
-               labeled.numberOfRanges > 1 {
-                let amountStr = nsText.substring(with: labeled.range(at: 1))
-                if let val = Double(amountStr), val > 0 && val < 1000000 {
-                    // Heavily prioritize labeled amount
-                    candidates.append(AmountCandidate(amount: val, score: 100.0 + Double(line.boundingBox.height * 100)))
-                    continue
+                var score = Int(line.boundingBox.height * 1_000)
+                if isCurrency { score += 25 }
+                if raw.contains(".") { score += 12 }
+                if paidWords.contains(where: { near.contains($0) }) { score += 180 }
+                else if transactionWords.contains(where: { near.contains($0) }) { score += 80 }
+                if successLines.contains(where: { abs($0.boundingBox.midY - line.boundingBox.midY) < 0.18 }) { score += 45 }
+                if excludedWords.contains(where: { near.contains($0) }) { score -= 220 }
+                if index > 0 {
+                    let previous = lines[index - 1]
+                    if paidWords.contains(where: { previous.text.contains($0) }) &&
+                        abs(previous.boundingBox.midY - line.boundingBox.midY) < 0.14 { score += 100 }
+                    if excludedWords.contains(where: { previous.text.contains($0) }) &&
+                        abs(previous.boundingBox.midY - line.boundingBox.midY) < 0.08 { score -= 100 }
                 }
-            }
-
-            // Check standalone number or ¥xx.xx
-            if let match = standalonePattern?.firstMatch(in: text, options: [], range: fullRange),
-               match.numberOfRanges > 1 {
-                let amountStr = nsText.substring(with: match.range(at: 1))
-                if let val = Double(amountStr), val > 0 && val < 1000000 {
-                    // Filter out years (like 2024, 2025, 2026) if font is small and has no decimal point
-                    if !amountStr.contains(".") && (val >= 2020 && val <= 2030) && line.boundingBox.height < 0.03 {
-                        continue
-                    }
-                    // Filter out time-like or date-like strings
-                    let score = (line.boundingBox.height * 200) + (text.contains("¥") || text.contains("￥") ? 30.0 : 0) + (amountStr.contains(".") ? 10.0 : 0)
-                    candidates.append(AmountCandidate(amount: val, score: Double(score)))
-                }
+                guard score > 0 else { continue }
+                let candidate = ReceiptAmountCandidate(amountMinor: minor, score: score, evidence: text)
+                if score > (bestByAmount[minor]?.score ?? Int.min) { bestByAmount[minor] = candidate }
             }
         }
-
-        // Return candidate with the highest score
-        return candidates.max(by: { $0.score < $1.score })?.amount
+        return bestByAmount.values.sorted { $0.score == $1.score ? $0.amountMinor < $1.amountMinor : $0.score > $1.score }
     }
 
     // MARK: - Payment Method Extraction

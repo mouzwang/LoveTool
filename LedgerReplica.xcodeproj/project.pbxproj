@@ -28,6 +28,7 @@
 		1070F389069B4A8A08050F38 /* LedgerReplicaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F26BFC87BA7387BC828EA15 /* LedgerReplicaApp.swift */; };
 		1121510017BD24370F9E2631 /* icon_155.png in Resources */ = {isa = PBXBuildFile; fileRef = 26276292E522E43D6A4EF902 /* icon_155.png */; };
 		11ABC3FAB8BDBF16087DB1E4 /* finance_7.png in Resources */ = {isa = PBXBuildFile; fileRef = 105F8B1F18998EC1B77DBA8B /* finance_7.png */; };
+		11CA0090B8CC5D0FE7B4889D /* QuickReceiptOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8F235BB6522119D2F5CCEFB /* QuickReceiptOptions.swift */; };
 		128781CB93B401156DE3C800 /* food_41.png in Resources */ = {isa = PBXBuildFile; fileRef = 82E1CE9FB9E44797DE468B5D /* food_41.png */; };
 		142B6590D560994FD1AFB22C /* ImportWithdrawalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94E9C43D8A3C44E855135144 /* ImportWithdrawalTests.swift */; };
 		14CA915504D6582540AFED35 /* AccountCreationFlowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A559D08224D7E610A0FBB21 /* AccountCreationFlowView.swift */; };
@@ -90,6 +91,7 @@
 		652FE6E0811FA9E224BEDBF1 /* icon_59.png in Resources */ = {isa = PBXBuildFile; fileRef = 1237EAA56F341A66FB2F30C1 /* icon_59.png */; };
 		67DA89E2F01BB4351C0C8160 /* 餐饮.png in Resources */ = {isa = PBXBuildFile; fileRef = A8DA3F241B7C2FDC1FF2F0A3 /* 餐饮.png */; };
 		6897CBF33B031F99074EE271 /* 护肤.png in Resources */ = {isa = PBXBuildFile; fileRef = 2B13A048CD4A065016064B32 /* 护肤.png */; };
+		6B23737B56B5C427BE90126F /* QuickEntryUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02E1F7DCA9E736719E015527 /* QuickEntryUITests.swift */; };
 		6B3EA42F1E5A8551EBED075E /* ReceiptBannerSnippetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E946210A1900950D6FAEBE /* ReceiptBannerSnippetView.swift */; };
 		6E46AE63DAFD510CD6264AFD /* icon_40.png in Resources */ = {isa = PBXBuildFile; fileRef = EACCD26A82991E52C5ED7CFA /* icon_40.png */; };
 		70C5EC7D6C54A4956027707F /* icon_83.png in Resources */ = {isa = PBXBuildFile; fileRef = 32C8F180D4C9EAC6B3F9EE78 /* icon_83.png */; };
@@ -174,6 +176,7 @@
 		C152B796418580B643355B07 /* icon_154.png in Resources */ = {isa = PBXBuildFile; fileRef = 0C945CA2A4157ADF486D9C06 /* icon_154.png */; };
 		C21F894A358B6E417F7A1A11 /* SyncApplier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9427ED6682B45361FFC250DA /* SyncApplier.swift */; };
 		C2770C492C152BA0BD28D845 /* icon_112.png in Resources */ = {isa = PBXBuildFile; fileRef = C693CADB9A5257765DEBC61F /* icon_112.png */; };
+		C6996E612A9C611554605175 /* 双击自动记账.shortcut in Resources */ = {isa = PBXBuildFile; fileRef = A6821AE88AFF8CFA4124DFC2 /* 双击自动记账.shortcut */; };
 		C88D8FB2361FDAC0AFB90C45 /* game_2.png in Resources */ = {isa = PBXBuildFile; fileRef = 1EB61F1654F84A99100340F7 /* game_2.png */; };
 		C9870942B8AA63D914EAB39A /* ImportHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA7D581D79055F0169B58E51 /* ImportHistoryView.swift */; };
 		CA25BB4748D1B0B278071C58 /* icon_76.png in Resources */ = {isa = PBXBuildFile; fileRef = 3E2DE3325FCAFF084D7C34BA /* icon_76.png */; };
@@ -242,6 +245,7 @@
 		001CCC7952FF33196365533B /* icon_97.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_97.png; sourceTree = "<group>"; };
 		008D3B2CFB8358558B22366F /* food_72.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = food_72.png; sourceTree = "<group>"; };
 		0131D9078900490CC4716E9F /* LedgerEnums.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerEnums.swift; sourceTree = "<group>"; };
+		02E1F7DCA9E736719E015527 /* QuickEntryUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickEntryUITests.swift; sourceTree = "<group>"; };
 		03576459EAB11B8D74FF0258 /* game_8.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = game_8.png; sourceTree = "<group>"; };
 		0550F8A80B137F9A03B8EE97 /* AccountCreationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountCreationUITests.swift; sourceTree = "<group>"; };
 		0675A369C83D2B1733F7D2A8 /* beauty_32.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = beauty_32.png; sourceTree = "<group>"; };
@@ -374,6 +378,7 @@
 		A2D4E09622E7A9C0B3678897 /* icon_127.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_127.png; sourceTree = "<group>"; };
 		A3900C5E41DC886C12938D58 /* daily_20.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = daily_20.png; sourceTree = "<group>"; };
 		A4A05F18D44849B3CEE02ECD /* QuickEntrySettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickEntrySettingsView.swift; sourceTree = "<group>"; };
+		A6821AE88AFF8CFA4124DFC2 /* 双击自动记账.shortcut */ = {isa = PBXFileReference; path = "双击自动记账.shortcut"; sourceTree = "<group>"; };
 		A7ABE502E337C6696266B614 /* LedgerMathTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerMathTests.swift; sourceTree = "<group>"; };
 		A7DCB8C7B10EF09D0DACE554 /* finance_9.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = finance_9.png; sourceTree = "<group>"; };
 		A8622B748A11E65B62A6780A /* TransactionLifecycleUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransactionLifecycleUITests.swift; sourceTree = "<group>"; };
@@ -390,6 +395,7 @@
 		B61AA03C4A473502DBF35B16 /* 家人.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "家人.png"; sourceTree = "<group>"; };
 		B843FC75E90F8091560DD54B /* daily_14.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = daily_14.png; sourceTree = "<group>"; };
 		B87F6C764FCD9FBC851D1E36 /* health_12.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = health_12.png; sourceTree = "<group>"; };
+		B8F235BB6522119D2F5CCEFB /* QuickReceiptOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickReceiptOptions.swift; sourceTree = "<group>"; };
 		BADE93ADC33052057ECEC9DA /* health_15.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = health_15.png; sourceTree = "<group>"; };
 		BDD707AEB80E05CCDDD9DD07 /* AIAssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIAssistantView.swift; sourceTree = "<group>"; };
 		BE6826116FA388C92D64C373 /* TransactionComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransactionComposer.swift; sourceTree = "<group>"; };
@@ -494,10 +500,19 @@
 				948938D6FF4F2E14E4AEBDA1 /* AIAssistantUITests.swift */,
 				3E148AD5918998E53A87FDFC /* MiddleTapUITests.swift */,
 				D0BCAADB70CDED34758B8F4C /* MultiLedgerUITests.swift */,
+				02E1F7DCA9E736719E015527 /* QuickEntryUITests.swift */,
 				444FE3780168757B4E3E3AE8 /* SuishoujiImportUITests.swift */,
 				A8622B748A11E65B62A6780A /* TransactionLifecycleUITests.swift */,
 			);
 			path = LedgerReplicaUITests;
+			sourceTree = "<group>";
+		};
+		2726ABCFA00A9550517304F8 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A6821AE88AFF8CFA4124DFC2 /* 双击自动记账.shortcut */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 		2789C60CB867915CC2BBAEE1 /* Settings */ = {
@@ -738,6 +753,7 @@
 				A4A05F18D44849B3CEE02ECD /* QuickEntrySettingsView.swift */,
 				9A23E083A9F3D2D9BC5D0D00 /* QuickEntrySheet.swift */,
 				1D291A9BF30A13AF5670B244 /* QuickExpenseIntent.swift */,
+				B8F235BB6522119D2F5CCEFB /* QuickReceiptOptions.swift */,
 				60E946210A1900950D6FAEBE /* ReceiptBannerSnippetView.swift */,
 				DFD5A22B0EC8B4770BBE39DE /* ReceiptMatcher.swift */,
 				4874DA3889FFEE51A60E5D26 /* ReceiptParser.swift */,
@@ -849,6 +865,7 @@
 				38BC76336DC0AD250965FC53 /* Domain */,
 				42D7036D81F61BA83EA23EF3 /* Features */,
 				92CCF1CEEDB62AE494822D9D /* Migration */,
+				2726ABCFA00A9550517304F8 /* Resources */,
 				19CDA4567F49712BC3354064 /* Sync */,
 			);
 			path = LedgerReplica;
@@ -1080,6 +1097,7 @@
 				2369C526B0425598A787BB2E /* 书籍.png in Resources */,
 				A52C9A1732BAEFA654428239 /* 住房.png in Resources */,
 				5CD0E1B41C3C4F0B087D1C08 /* 兼职.png in Resources */,
+				C6996E612A9C611554605175 /* 双击自动记账.shortcut in Resources */,
 				9A86053EFA004D735A49A317 /* 奖金.png in Resources */,
 				4F6E796CB0083DCA5BC03464 /* 家人.png in Resources */,
 				88FCB44E50CA6AF1A80872CA /* 工资.png in Resources */,
@@ -1112,6 +1130,7 @@
 				F3088CBCD91FB948905884EF /* AccountCreationUITests.swift in Sources */,
 				0E1BAC24C4B78E6FD23E35D9 /* MiddleTapUITests.swift in Sources */,
 				B18370CB260FE836EE5862CF /* MultiLedgerUITests.swift in Sources */,
+				6B23737B56B5C427BE90126F /* QuickEntryUITests.swift in Sources */,
 				F7858BA8C39CFFE966C29DCC /* SuishoujiFixture.swift in Sources */,
 				63FAEE8469BA41216C379C32 /* SuishoujiImportUITests.swift in Sources */,
 				0E257A98CF7EC9366A701ADD /* TransactionLifecycleUITests.swift in Sources */,
@@ -1172,6 +1191,7 @@
 				85CB19AE44153CF99D7FC3AD /* QuickEntrySettingsView.swift in Sources */,
 				E24F15800055FFCCE8A377F4 /* QuickEntrySheet.swift in Sources */,
 				D5661F9703C3185C13F6D45A /* QuickExpenseIntent.swift in Sources */,
+				11CA0090B8CC5D0FE7B4889D /* QuickReceiptOptions.swift in Sources */,
 				6B3EA42F1E5A8551EBED075E /* ReceiptBannerSnippetView.swift in Sources */,
 				BCC26ECBCDDEB14269822EA5 /* ReceiptMatcher.swift in Sources */,
 				F5D32198937B38744656A201 /* ReceiptParser.swift in Sources */,

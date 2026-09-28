@@ -17,6 +17,7 @@ RENEW_BEFORE_SECONDS="${LEDGER_AUTO_RESIGN_RENEW_BEFORE_SECONDS:-172800}"
 STATE_DIR="${LEDGER_AUTO_RESIGN_STATE_DIR:-$HOME/Library/Application Support/LedgerReplicaAutoResign}"
 LOG_DIR="${LEDGER_AUTO_RESIGN_LOG_DIR:-$HOME/Library/Logs/LedgerReplicaAutoResign}"
 DERIVED_DATA_DIR="${LEDGER_AUTO_RESIGN_DERIVED_DATA_DIR:-$STATE_DIR/DerivedData}"
+PROFILE_CACHE_DIR="${LEDGER_AUTO_RESIGN_PROFILE_CACHE_DIR:-$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles}"
 STATE_FILE="$STATE_DIR/state"
 FAILURE_FILE="$STATE_DIR/last_failure"
 FAILURE_NOTIFICATION_FILE="$STATE_DIR/last_failure_notification_epoch"
@@ -173,6 +174,7 @@ trap '/bin/rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT INT TERM
 
 now_epoch="$(/bin/date +%s)"
 known_expiry_epoch="$(state_value expiry_epoch 2>/dev/null || true)"
+known_profile_uuid="$(state_value profile_uuid 2>/dev/null || true)"
 remaining_seconds=-1
 if is_unsigned_integer "$known_expiry_epoch"; then
     remaining_seconds=$(( known_expiry_epoch - now_epoch ))
@@ -211,6 +213,33 @@ if [[ ! -d "$PROJECT_PATH" ]]; then
     exit 1
 fi
 
+cached_profile_path=""
+cached_profile_backup=""
+if (( remaining_seconds <= RENEW_BEFORE_SECONDS )) && \
+    /bin/echo "$known_profile_uuid" | /usr/bin/grep -Eq '^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$'; then
+    cached_profile_path="$PROFILE_CACHE_DIR/$known_profile_uuid.mobileprovision"
+    if [[ -f "$cached_profile_path" ]]; then
+        /bin/mkdir -p "$STATE_DIR/StaleProfiles"
+        cached_profile_backup="$STATE_DIR/StaleProfiles/$known_profile_uuid.$now_epoch.mobileprovision"
+        if ! /bin/mv "$cached_profile_path" "$cached_profile_backup"; then
+            record_failure "无法暂存即将到期的 Xcode 描述文件，已停止续签。"
+            exit 1
+        fi
+        log "Moved the expiring cached profile aside so Xcode can request a fresh one."
+    fi
+fi
+
+restore_cached_profile() {
+    if [[ -n "$cached_profile_backup" && -f "$cached_profile_backup" && ! -e "$cached_profile_path" ]]; then
+        /bin/mv "$cached_profile_backup" "$cached_profile_path" || true
+    fi
+}
+
+build_actions=(build)
+if (( remaining_seconds <= RENEW_BEFORE_SECONDS )); then
+    build_actions=(clean build)
+fi
+
 log "The iPhone is reachable. Building with automatic provisioning."
 if ! /usr/bin/xcodebuild \
     -project "$PROJECT_PATH" \
@@ -219,7 +248,8 @@ if ! /usr/bin/xcodebuild \
     -destination "id=$DEVICE_ID" \
     -derivedDataPath "$DERIVED_DATA_DIR" \
     -allowProvisioningUpdates \
-    build; then
+    "${build_actions[@]}"; then
+    restore_cached_profile
     record_failure "Xcode 构建或自动签名失败，请查看日志：$LOG_FILE"
     exit 1
 fi
@@ -249,9 +279,20 @@ if ! /usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$profile_plist" 2>/
     record_failure "新描述文件不包含目标 iPhone，已停止安装。"
     exit 1
 fi
-if ! is_unsigned_integer "$profile_expiry_epoch" || (( profile_expiry_epoch <= now_epoch )); then
+profile_now_epoch="$(/bin/date +%s)"
+if ! is_unsigned_integer "$profile_expiry_epoch" || (( profile_expiry_epoch <= profile_now_epoch )); then
     record_failure "新描述文件的有效期异常，已停止安装。"
     exit 1
+fi
+if (( remaining_seconds <= RENEW_BEFORE_SECONDS )); then
+    if (( profile_expiry_epoch - profile_now_epoch <= RENEW_BEFORE_SECONDS )); then
+        record_failure "Xcode 仍使用将在 48 小时内到期的描述文件，已停止安装并将在下次后台检查时重试。"
+        exit 1
+    fi
+    if is_unsigned_integer "$known_expiry_epoch" && (( profile_expiry_epoch <= known_expiry_epoch )); then
+        record_failure "新描述文件的到期时间没有延长，已停止安装并将在下次后台检查时重试。"
+        exit 1
+    fi
 fi
 if ! /usr/bin/codesign --verify --deep --strict "$APP_PATH" >/dev/null 2>&1; then
     record_failure "新 App 的代码签名校验失败，已停止安装。"

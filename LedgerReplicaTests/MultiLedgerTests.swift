@@ -18,10 +18,12 @@ final class MultiLedgerTests: XCTestCase {
         context = container.mainContext
         ledgerManager = ActiveLedgerManager.shared
         ledgerManager.activeLedgerID = nil
+        QuickEntryPreferences.defaultLedgerID = nil
     }
 
     override func tearDownWithError() throws {
         ledgerManager.activeLedgerID = nil
+        QuickEntryPreferences.defaultLedgerID = nil
         ledgerManager = nil
         container = nil
         context = nil
@@ -42,6 +44,40 @@ final class MultiLedgerTests: XCTestCase {
         XCTAssertTrue(ledgerCategories.contains(where: { $0.name == "交通" && $0.kind == .expense }))
         XCTAssertTrue(ledgerCategories.contains(where: { $0.name == "工资" && $0.kind == .income }))
         XCTAssertTrue(ledgerCategories.contains(where: { $0.name == "三餐" && $0.parentSourceIdentifier != nil }))
+    }
+
+    func testQuickReceiptChoicesRespectDefaultLedgerAndCategoryOwnership() throws {
+        let personal = Ledger(name: "个人", currencyCode: "CNY")
+        let family = Ledger(name: "家庭", currencyCode: "CNY")
+        context.insert(personal)
+        context.insert(family)
+        let personalAccount = Account(name: "微信", kind: .mobileWallet, typeName: "网络账户", systemSymbol: "wallet.pass", colorHex: "123456", ledger: personal)
+        let familyAccount = Account(name: "微信", kind: .mobileWallet, typeName: "网络账户", systemSymbol: "wallet.pass", colorHex: "123456", ledger: family)
+        context.insert(personalAccount)
+        context.insert(familyAccount)
+        let personalExpense = LedgerCategory(name: "餐饮", kind: .expense, systemSymbol: "fork.knife", colorHex: "123456", sortOrder: 0, ledger: personal)
+        let familyExpense = LedgerCategory(name: "购物", kind: .expense, systemSymbol: "bag", colorHex: "123456", sortOrder: 0, ledger: family)
+        let familyIncome = LedgerCategory(name: "工资", kind: .income, systemSymbol: "banknote", colorHex: "123456", sortOrder: 1, ledger: family)
+        context.insert(personalExpense)
+        context.insert(familyExpense)
+        context.insert(familyIncome)
+        try context.save()
+
+        let all = QuickReceiptChoices.accounts(in: context, paymentMethod: "微信")
+        XCTAssertEqual(Set(all.map(\.id)), Set([personalAccount.id, familyAccount.id]))
+        XCTAssertTrue(all.allSatisfy { $0.title.contains("·") })
+
+        QuickEntryPreferences.defaultLedgerID = family.id
+        let scoped = QuickReceiptChoices.accounts(in: context, paymentMethod: "微信")
+        XCTAssertEqual(scoped.map(\.id), [familyAccount.id])
+        XCTAssertEqual(scoped.map(\.title), ["微信"])
+        XCTAssertEqual(QuickReceiptChoices.categories(in: context, accountID: familyAccount.id).map(\.id), [familyExpense.id])
+
+        family.isArchived = true
+        try context.save()
+        XCTAssertNil(QuickEntryPreferences.validDefaultLedgerID(in: context))
+        XCTAssertNil(QuickEntryPreferences.defaultLedgerID)
+        XCTAssertEqual(QuickReceiptChoices.accounts(in: context, paymentMethod: nil).map(\.id), [personalAccount.id])
     }
 
     func testActiveLedgerManagerResolveAndSwitch() throws {

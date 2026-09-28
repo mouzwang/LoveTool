@@ -1,123 +1,146 @@
 import AppIntents
-import SwiftUI
 import SwiftData
+import SwiftUI
 
+/// The bundled shortcut captures the screen before this intent runs.
+/// The transaction is written only after the user completes every prompt.
 struct RecognizeReceiptIntent: AppIntent {
     static var title: LocalizedStringResource = "智能识别屏幕记账"
-    static var description = IntentDescription("识别当前付款屏幕截图中的金额、账户与分类，在顶部弹窗确认入账，无需离开当前页面")
-
-    // Key: Keep app in background, show top banner snippet
+    static var description = IntentDescription("识别付款截图，选择金额、账户、分类和备注，确认后入账")
     static var openAppWhenRun: Bool = false
 
-    @Parameter(title: "屏幕截图", description: "待识别的账单截图文件")
+    @Parameter(title: "屏幕截图", description: "快捷指令截取的付款屏幕")
     var image: IntentFile?
 
-    init() {}
+    @Parameter(title: "触发时间")
+    var triggerTime: Date?
 
-    init(image: IntentFile?) {
-        self.image = image
-    }
+    @Parameter(title: "金额", optionsProvider: ReceiptAmountOptions())
+    var amountChoice: String?
+
+    @Parameter(title: "手动金额")
+    var manualAmount: String?
+
+    @Parameter(title: "账户", optionsProvider: ReceiptAccountOptions())
+    var accountChoice: String?
+
+    @Parameter(title: "消费分类", optionsProvider: ReceiptCategoryOptions())
+    var categoryChoice: String?
+
+    @Parameter(title: "备注")
+    var note: String?
+
+    init() {}
+    init(image: IntentFile?) { self.image = image }
 
     @MainActor
     func perform() async throws -> some IntentResult & ShowsSnippetView & ProvidesDialog {
-        guard let imageFile = image else {
-            return .result(
-                dialog: "未接收到屏幕截图文件",
-                view: ReceiptBannerSnippetView(
-                    amountFormatted: "0.00",
-                    accountName: "未指定账户",
-                    accountSymbol: "exclamationmark.triangle",
-                    categoryName: "未识别",
-                    merchantName: "请在快捷指令中传入屏幕截图",
-                    isConfirmed: false
-                )
-            )
+        let triggeredAt = triggerTime ?? Date()
+        guard let image, let uiImage = UIImage(data: image.data) else {
+            throw QuickReceiptIntentError("未收到有效的屏幕截图")
         }
 
-        let data = imageFile.data
-        guard let uiImage = UIImage(data: data) else {
-            return .result(
-                dialog: "截图数据解析失败",
-                view: ReceiptBannerSnippetView(
-                    amountFormatted: "0.00",
-                    accountName: "错误",
-                    accountSymbol: "exclamationmark.triangle",
-                    categoryName: "未识别",
-                    merchantName: "无法解析该图片格式",
-                    isConfirmed: false
-                )
-            )
+        let parsed: ParsedReceipt
+        do {
+            parsed = try await ReceiptParser.shared.parse(image: uiImage)
+        } catch {
+            throw QuickReceiptIntentError("截图识别失败：\(error.localizedDescription)")
         }
 
-        // 1. OCR text recognition & layout parsing
-        let parsed = try await ReceiptParser.shared.parse(image: uiImage)
-
-        // 2. Resolve account & category in active ledger
         let context = DatabaseProvider.mainContext
-        let ledger = ActiveLedgerManager.shared.resolveActiveLedger(in: context)
-        let match = ReceiptMatcher.match(parsed: parsed, in: context, ledger: ledger)
+        _ = ActiveLedgerManager.shared.resolveActiveLedger(in: context)
+        QuickReceiptPromptStore.snapshot = QuickReceiptPromptSnapshot(
+            candidates: parsed.amountCandidates,
+            paymentMethod: parsed.rawPaymentMethod,
+            selectedAccountID: nil
+        )
+        defer { QuickReceiptPromptStore.snapshot = nil }
 
-        guard let account = match.account, match.amountMinor > 0 else {
-            let fallbackAmount = parsed.formattedAmount
-            return .result(
-                dialog: "未能完全识别账单（识别金额: ¥\(fallbackAmount)）",
-                view: ReceiptBannerSnippetView(
-                    amountFormatted: fallbackAmount,
-                    accountName: match.account?.name ?? "未匹配账户",
-                    accountSymbol: match.account?.systemSymbol ?? "questionmark.circle",
-                    categoryName: match.categoryName,
-                    merchantName: match.note.isEmpty ? "未识别商户" : match.note,
-                    isConfirmed: false
-                )
-            )
+        let amountTitle = try await $amountChoice.requestValue("确认本笔实付金额")
+        let amountMinor: Int64
+        if amountTitle == QuickReceiptChoices.manualAmount {
+            let typed = try await $manualAmount.requestValue("输入本笔实付金额")
+            guard let parsedMinor = QuickReceiptChoices.manualAmountMinor(from: typed) else {
+                throw QuickReceiptIntentError("请输入大于零的有效金额")
+            }
+            amountMinor = parsedMinor
+        } else if let selected = QuickReceiptChoices.amountMinor(for: amountTitle, candidates: parsed.amountCandidates) {
+            amountMinor = selected
+        } else {
+            throw QuickReceiptIntentError("未选择有效金额")
         }
 
-        let amountFormatted = String(format: "%.2f", Double(match.amountMinor) / 100.0)
+        let accountOptions = QuickReceiptChoices.accounts(in: context, paymentMethod: parsed.rawPaymentMethod)
+        guard !accountOptions.isEmpty else { throw QuickReceiptIntentError("当前没有可用账户，请先创建账户") }
+        let chosenAccount = try await $accountChoice.requestValue("选择本笔付款账户")
+        guard let accountID = accountOptions.first(where: { $0.title == chosenAccount })?.id,
+              let account = (try? context.fetch(FetchDescriptor<Account>()))?.first(where: { $0.id == accountID }),
+              let ledger = account.ledger else {
+            throw QuickReceiptIntentError("所选账户已不可用，请重新运行快捷指令")
+        }
 
-        // 3. Save to SwiftData
+        var snapshot = QuickReceiptPromptStore.snapshot
+        snapshot?.selectedAccountID = accountID
+        QuickReceiptPromptStore.snapshot = snapshot
+        let categoryOptions = QuickReceiptChoices.categories(in: context, accountID: accountID)
+        guard !categoryOptions.isEmpty else { throw QuickReceiptIntentError("该账户所属账本没有支出分类") }
+        let chosenCategory = try await $categoryChoice.requestValue("选择消费分类")
+        guard let categoryID = categoryOptions.first(where: { $0.title == chosenCategory })?.id,
+              let category = (try? context.fetch(FetchDescriptor<LedgerCategory>()))?.first(where: { $0.id == categoryID }) else {
+            throw QuickReceiptIntentError("所选分类已不可用，请重新运行快捷指令")
+        }
+
+        let enteredNote = try await $note.requestValue("输入备注（可留空，可点键盘麦克风听写）")
+        let finalNote = enteredNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let amountText = MoneyValue.decimalString(amountMinor)
+        let preview = ReceiptBannerSnippetView(
+            amountFormatted: amountText,
+            accountName: account.name,
+            accountSymbol: account.systemSymbol,
+            categoryName: category.name,
+            merchantName: finalNote.isEmpty ? nil : finalNote,
+            isConfirmed: false
+        )
+        try await requestConfirmation(result: .result(view: preview))
+
+        guard !account.isArchived, account.isSelectable, !ledger.isArchived,
+              !category.isArchived, category.kind == .expense, category.ledger?.id == ledger.id,
+              QuickEntryPreferences.validDefaultLedgerID(in: context).map({ $0 == ledger.id }) ?? true else {
+            throw QuickReceiptIntentError("账户、分类或默认账本已变化，本次未入账")
+        }
         let draft = TransactionDraft(
             kind: .expense,
-            amountMinor: match.amountMinor,
-            categoryName: match.categoryName,
-            categorySourceIdentifier: match.categorySourceIdentifier,
-            note: match.note,
-            occurredAt: Date(),
+            amountMinor: amountMinor,
+            categoryName: category.name,
+            categorySourceIdentifier: category.sourceIdentifier,
+            note: finalNote,
+            occurredAt: triggeredAt,
             sourceAccount: account,
             destinationAccount: nil,
             ledger: ledger
         )
-
         do {
             try TransactionWriter.save(draft: draft, in: context)
-            HapticFeedback.tap()
         } catch {
-            let errorView = ReceiptBannerSnippetView(
-                amountFormatted: amountFormatted,
+            throw QuickReceiptIntentError("记账失败：\(error.localizedDescription)")
+        }
+        return .result(
+            dialog: "记账成功！¥\(amountText) 已入账",
+            view: ReceiptBannerSnippetView(
+                amountFormatted: amountText,
                 accountName: account.name,
                 accountSymbol: account.systemSymbol,
-                categoryName: match.categoryName,
-                merchantName: "保存失败: \(error.localizedDescription)",
-                isConfirmed: false
+                categoryName: category.name,
+                merchantName: finalNote.isEmpty ? nil : finalNote,
+                isConfirmed: true
             )
-            return .result(
-                dialog: "记账失败：\(error.localizedDescription)",
-                view: errorView
-            )
-        }
-
-        // 5. Success Snippet
-        let successView = ReceiptBannerSnippetView(
-            amountFormatted: amountFormatted,
-            accountName: account.name,
-            accountSymbol: account.systemSymbol,
-            categoryName: match.categoryName,
-            merchantName: match.note.isEmpty ? nil : match.note,
-            isConfirmed: true
-        )
-
-        return .result(
-            dialog: "记账成功！¥\(amountFormatted) 已入账",
-            view: successView
         )
     }
+
+}
+
+private struct QuickReceiptIntentError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
 }

@@ -1,9 +1,12 @@
 import SwiftUI
+import SwiftData
 import UIKit
 
 struct QuickEntrySettingsView: View {
-    @State private var showShareSheet = false
-    @State private var shortcutURL: URL?
+    @Environment(\.modelContext) private var modelContext
+    @Query(filter: #Predicate<Ledger> { !$0.isArchived }, sort: \Ledger.sortOrder) private var ledgers: [Ledger]
+    @State private var showMissingShortcut = false
+    @State private var defaultLedgerID = QuickEntryPreferences.defaultLedgerID
 
     var body: some View {
         List {
@@ -23,7 +26,7 @@ struct QuickEntrySettingsView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("随手记同款 · 轻点背面记账")
                                 .font(.headline)
-                            Text("付款后敲击手机后盖两下，顶部自动悬浮识别")
+                            Text("付款后敲击手机后盖两下，核对金额并选择账户、分类")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -33,24 +36,15 @@ struct QuickEntrySettingsView: View {
                     Divider()
 
                     // Step 1 Button: Install Shortcut
-                    Button(action: installShortcut) {
-                        HStack {
-                            Image(systemName: "arrow.down.circle.fill")
-                                .font(.system(size: 17, weight: .semibold))
-                            Text("一键添加「双击自动记账」快捷指令")
-                                .fontWeight(.semibold)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption.bold())
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 14)
-                        .background(AppTheme.blue)
-                        .foregroundStyle(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    if let url = Bundle.main.url(forResource: "双击自动记账", withExtension: "shortcut") {
+                        ShareLink(item: url) { shortcutInstallLabel }
+                            .accessibilityIdentifier("quick_entry_add_shortcut")
+                            .buttonStyle(.plain)
+                    } else {
+                        Button { showMissingShortcut = true } label: { shortcutInstallLabel }
+                            .accessibilityIdentifier("quick_entry_add_shortcut")
+                            .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
 
                     // Step 2 Button: Open Settings
                     Button(action: openSystemAccessibilitySettings) {
@@ -68,20 +62,37 @@ struct QuickEntrySettingsView: View {
                 }
                 .padding(.vertical, 8)
             } header: {
-                Text("全自动截图识别")
+                Text("截图快捷记账")
+            }
+
+            Section {
+                Picker("默认账本", selection: $defaultLedgerID) {
+                    Text("不指定 · 显示所有账户").tag(UUID?.none)
+                    ForEach(ledgers) { ledger in
+                        Text(ledger.name).tag(Optional(ledger.id))
+                    }
+                }
+                .accessibilityIdentifier("quick_entry_default_ledger")
+                .onChange(of: defaultLedgerID) { _, value in
+                    QuickEntryPreferences.defaultLedgerID = value
+                }
+            } header: {
+                Text("账户范围")
+            } footer: {
+                Text("设置后仅显示该账本的账户；不指定时显示所有账本的账户。")
             }
 
             // MARK: - Usage Steps
             Section("极速上手 3 步走") {
                 StepRow(
                     step: "1",
-                    title: "一键添加快捷指令",
-                    detail: "点击上方蓝色大按钮，直接把官方签名好的快捷指令导入手机「快捷指令」App。"
+                    title: "从 App 添加快捷指令",
+                    detail: "点击上方按钮，选择「快捷指令」并在系统页面确认添加。"
                 )
                 StepRow(
                     step: "2",
                     title: "打开快捷指令点一次授权",
-                    detail: "进入手机「快捷指令」App，用手指点一下「双击自动记账」，弹窗选择「始终允许」拍摄屏幕截图。"
+                    detail: "进入「快捷指令」App 运行一次「双击自动记账」，按系统提示允许截图。"
                 )
                 StepRow(
                     step: "3",
@@ -122,19 +133,32 @@ struct QuickEntrySettingsView: View {
             }
         }
         .navigationTitle("快捷记账设置")
-        .sheet(isPresented: $showShareSheet) {
-            if let url = shortcutURL {
-                ShareSheet(items: [url])
-            }
+        .onAppear {
+            defaultLedgerID = QuickEntryPreferences.validDefaultLedgerID(in: modelContext)
+        }
+        .alert("快捷指令文件缺失", isPresented: $showMissingShortcut) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("请重新安装喵喵记账后再试。")
         }
     }
 
-    private func installShortcut() {
-        HapticFeedback.tap()
-        // Check if local server is active, else share the bundled shortcut
-        if let safariURL = URL(string: "http://192.168.1.7:8088/") {
-            UIApplication.shared.open(safariURL)
+    private var shortcutInstallLabel: some View {
+        HStack {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 17, weight: .semibold))
+            Text("添加「双击自动记账」快捷指令")
+                .fontWeight(.semibold)
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.caption.bold())
+                .foregroundStyle(.secondary)
         }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .background(AppTheme.blue)
+        .foregroundStyle(.white)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func openSystemAccessibilitySettings() {
@@ -172,14 +196,4 @@ private struct StepRow: View {
         }
         .padding(.vertical, 4)
     }
-}
-
-private struct ShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

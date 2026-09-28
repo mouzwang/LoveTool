@@ -16,7 +16,7 @@ struct ReceiptBannerSnippetView: View {
                     Image(systemName: isConfirmed ? "checkmark.circle.fill" : "sparkles")
                         .foregroundStyle(isConfirmed ? AppTheme.income : AppTheme.blue)
                         .font(.system(size: 14, weight: .bold))
-                    Text(isConfirmed ? "已成功记账" : "智能识别到账单")
+                    Text(isConfirmed ? "已成功记账" : "核对本笔流水")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.secondary)
                 }

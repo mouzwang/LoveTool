@@ -80,6 +80,7 @@ struct SettingsView: View {
                             .foregroundStyle(AppTheme.blue)
                     }
                 }
+                .accessibilityIdentifier("settings_quick_entry")
             }
             ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
                 Section {

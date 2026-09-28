@@ -47,6 +47,8 @@ struct LedgerReplicaApp: App {
 
     private static func resetPersistentStoreForUITesting() throws {
         UserDefaults.standard.removeObject(forKey: "icost.change-journal-backfill.v2")
+        QuickEntryPreferences.defaultLedgerID = nil
+        QuickReceiptPromptStore.snapshot = nil
         AccountGroupStore.invalidateCache()
         let fileManager = FileManager.default
         guard let applicationSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {

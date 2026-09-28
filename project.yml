@@ -16,6 +16,7 @@ targets:
       - path: LedgerReplica
     resources:
       - path: LedgerReplica/CategoryAssets
+      - path: LedgerReplica/Resources/双击自动记账.shortcut
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yusir.ledgerreplica
