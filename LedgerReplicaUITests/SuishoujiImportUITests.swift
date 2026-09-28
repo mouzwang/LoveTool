@@ -65,7 +65,8 @@ final class SuishoujiImportUITests: XCTestCase {
             let field = app.textFields["import-opening-balance"]
             field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "100.00")
-            XCTAssertEqual(field.value as? String, "100.00")
+            let normalizedValue = (field.value as? String)?.replacingOccurrences(of: "。", with: ".")
+            XCTAssertEqual(normalizedValue, "100.00")
             app.buttons["完成输入"].tap()
             let confirm = app.buttons["import-account-confirm"]
             scrollTo(confirm, app)

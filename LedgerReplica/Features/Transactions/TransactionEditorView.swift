@@ -71,7 +71,9 @@ enum TransactionMetadataStore {
     ]
     static let refundIndexDidChange = Notification.Name("TransactionMetadataStore.refundIndexDidChange")
     private static let refundIndexLock = NSLock()
+    private static let refundIndexBuildLock = NSLock()
     private static var refundIndex: [UUID: Int64]?
+    private static var refundIndexGeneration: UInt64 = 0
 
     static func load(for entry: LedgerEntry) -> TransactionMetadata {
         if let stored = load(for: entry.id) { return stored }
@@ -112,7 +114,7 @@ enum TransactionMetadataStore {
         for path in previous?.imagePaths ?? [] where !retained.contains(path) {
             removeImage(at: path)
         }
-        invalidateRefundIndex()
+        updateRefundIndex(previous: previous, current: normalized)
         return normalized
     }
 
@@ -127,7 +129,7 @@ enum TransactionMetadataStore {
             .appendingPathComponent("Attachments", isDirectory: true)
             .appendingPathComponent(entryID.uuidString, isDirectory: true)
         try? FileManager.default.removeItem(at: directory)
-        invalidateRefundIndex()
+        updateRefundIndex(previous: removed, current: nil)
     }
 
     static func stageImage(_ data: Data) throws -> String {
@@ -175,15 +177,19 @@ enum TransactionMetadataStore {
     static func prepareRefundIndex(force: Bool = false) async {
         refundIndexLock.lock()
         let isReady = refundIndex != nil
+        let generation = refundIndexGeneration
         refundIndexLock.unlock()
         if isReady && !force { return }
 
         let map = await Task.detached(priority: .utility) { buildRefundIndex() }.value
         refundIndexLock.lock()
-        refundIndex = map
+        let shouldCommit = generation == refundIndexGeneration
+        if shouldCommit { refundIndex = map }
         refundIndexLock.unlock()
-        await MainActor.run {
-            NotificationCenter.default.post(name: refundIndexDidChange, object: nil)
+        if shouldCommit {
+            await MainActor.run {
+                NotificationCenter.default.post(name: refundIndexDidChange, object: nil)
+            }
         }
     }
 
@@ -194,11 +200,48 @@ enum TransactionMetadataStore {
         return value
     }
 
-    private static func invalidateRefundIndex() {
+    private static func updateRefundIndex(previous: TransactionMetadata?, current: TransactionMetadata?) {
         refundIndexLock.lock()
-        refundIndex = nil
+        refundIndexGeneration &+= 1
+        if var index = refundIndex {
+            applyRefundMetadata(previous, multiplier: -1, to: &index)
+            applyRefundMetadata(current, multiplier: 1, to: &index)
+            refundIndex = index
+            refundIndexLock.unlock()
+            postRefundIndexDidChange()
+            return
+        }
         refundIndexLock.unlock()
-        Task { await prepareRefundIndex(force: true) }
+
+        refundIndexBuildLock.lock()
+        let map = buildRefundIndex()
+        refundIndexLock.lock()
+        refundIndexGeneration &+= 1
+        refundIndex = map
+        refundIndexLock.unlock()
+        refundIndexBuildLock.unlock()
+        postRefundIndexDidChange()
+    }
+
+    private static func applyRefundMetadata(
+        _ metadata: TransactionMetadata?,
+        multiplier: Int64,
+        to index: inout [UUID: Int64]
+    ) {
+        guard let relatedID = metadata?.relatedEntryID else { return }
+        let amount = max(0, metadata?.relatedAmountMinor ?? 0)
+        let updated = max(0, index[relatedID, default: 0] + multiplier * amount)
+        if updated == 0 {
+            index.removeValue(forKey: relatedID)
+        } else {
+            index[relatedID] = updated
+        }
+    }
+
+    private static func postRefundIndexDidChange() {
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: refundIndexDidChange, object: nil)
+        }
     }
 
     static func storedEntryIDs() -> Set<UUID> {
@@ -411,11 +454,20 @@ struct TransactionEditorContent: View {
     }
 
     private var selectableAccounts: [TransactionAccountSnapshot] {
-        catalog.selectableAccounts(including: [accountID, destinationAccountID])
+        catalog.selectableAccounts(including: [accountID]).filter {
+            $0.ledgerID == selectedLedgerID || $0.id == accountID
+        }
+    }
+
+    private var destinationAccounts: [TransactionAccountSnapshot] {
+        catalog.selectableAccounts(including: [destinationAccountID])
     }
 
     private var selectedLedgerID: UUID? {
-        selectedAccount?.ledgerID ?? entry?.ledger?.id ?? ActiveLedgerManager.shared.activeLedgerID ?? catalog.ledgers.first?.id
+        catalog.accounts.first(where: { $0.id == accountID })?.ledgerID
+            ?? entry?.ledger?.id
+            ?? ActiveLedgerManager.shared.activeLedgerID
+            ?? catalog.ledgers.first?.id
     }
 
     private var visibleCategories: [TransactionCategorySnapshot] {
@@ -444,7 +496,7 @@ struct TransactionEditorContent: View {
     }
 
     private var selectedDestinationAccount: TransactionAccountSnapshot? {
-        selectableAccounts.first(where: { $0.id == destinationAccountID })
+        destinationAccounts.first(where: { $0.id == destinationAccountID })
     }
 
     private func closeEditor() {
@@ -540,7 +592,7 @@ struct TransactionEditorContent: View {
                 case .destinationAccount:
                     AccountPickerSheet(
                         title: "选择转入账户",
-                        accounts: selectableAccounts.filter { $0.id != accountID },
+                        accounts: destinationAccounts.filter { $0.id != accountID },
                         selectedID: destinationAccountID
                     ) { destinationAccountID = $0 }
                 }
@@ -595,7 +647,7 @@ struct TransactionEditorContent: View {
             .pickerStyle(.segmented)
             .frame(width: 148)
             Spacer()
-            Text(catalog.ledgers.first?.name ?? "默认账本")
+            Text(catalog.ledgers.first(where: { $0.id == selectedLedgerID })?.name ?? "默认账本")
                 .font(.system(size: 15))
                 .foregroundStyle(AppTheme.blue)
                 .lineLimit(1)
@@ -668,6 +720,14 @@ struct TransactionEditorContent: View {
 
     private var transferAccounts: some View {
         VStack(spacing: 18) {
+            if let sourceLedgerID = selectedAccount?.ledgerID,
+               let destinationLedgerID = selectedDestinationAccount?.ledgerID,
+               sourceLedgerID != destinationLedgerID {
+                Text("跨账本转账")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AppTheme.transfer)
+                    .accessibilityIdentifier("cross-ledger-transfer-badge")
+            }
             accountSelectionCard(
                 title: "请选择转出账户",
                 account: selectedAccount,
@@ -822,7 +882,7 @@ struct TransactionEditorContent: View {
             return
         }
         if kind == .transfer {
-            guard let destinationSnapshot = selectableAccounts.first(where: { $0.id == destinationAccountID }) else {
+            guard let destinationSnapshot = destinationAccounts.first(where: { $0.id == destinationAccountID }) else {
                 validationMessage = "请选择转入账户"
                 return
             }
@@ -834,9 +894,7 @@ struct TransactionEditorContent: View {
 
         do {
             let destination = destinationAccountID.flatMap(liveAccount(id:))
-            let activeLedger = ActiveLedgerManager.shared.activeLedgerID.flatMap(liveLedger(id:))
-            let fallbackLedger = liveLedger(id: selectedLedgerID) ?? liveLedger(id: catalog.ledgers.first?.id)
-            let chosenLedger = (entry != nil ? entry?.ledger : nil) ?? activeLedger ?? source.ledger ?? fallbackLedger
+            let chosenLedger = source.ledger ?? liveLedger(id: selectedLedgerID)
             let savedEntry = try TransactionWriter.save(
                 draft: TransactionDraft(
                     kind: kind,
@@ -2226,10 +2284,31 @@ enum TransactionWriter {
         editing entry: LedgerEntry? = nil,
         in context: ModelContext
     ) throws -> LedgerEntry {
+        guard let sourceLedger = draft.sourceAccount.ledger else {
+            throw TransactionWriteError.missingAccountLedger
+        }
+        if let requestedLedger = draft.ledger, requestedLedger.id != sourceLedger.id {
+            throw TransactionWriteError.accountLedgerMismatch
+        }
+        if draft.kind == .transfer {
+            guard let destination = draft.destinationAccount,
+                  destination.id != draft.sourceAccount.id else {
+                throw TransactionWriteError.invalidTransfer
+            }
+            guard destination.ledger != nil else {
+                throw TransactionWriteError.missingAccountLedger
+            }
+            guard destination.currencyCode == draft.sourceAccount.currencyCode else {
+                throw TransactionWriteError.currencyMismatch
+            }
+        } else if draft.destinationAccount != nil {
+            throw TransactionWriteError.unexpectedDestinationAccount
+        }
+
         let target = entry ?? LedgerEntry(
             kind: draft.kind,
             amountMinor: draft.amountMinor,
-            ledger: draft.ledger
+            ledger: sourceLedger
         )
         if entry == nil { context.insert(target) }
 
@@ -2272,7 +2351,7 @@ enum TransactionWriter {
         target.note = draft.note
         target.occurredAt = draft.occurredAt
         target.updatedAt = .now
-        target.ledger = draft.ledger
+        target.ledger = sourceLedger
 
         switch draft.kind {
         case .expense:
@@ -2403,8 +2482,12 @@ enum TransactionWriter {
     }
 }
 
-enum TransactionWriteError: LocalizedError {
+enum TransactionWriteError: LocalizedError, Equatable {
     case invalidTransfer
+    case missingAccountLedger
+    case accountLedgerMismatch
+    case currencyMismatch
+    case unexpectedDestinationAccount
     case refundNotAllowed
     case refundExceedsRemaining
     case refundMissingAccount
@@ -2413,6 +2496,10 @@ enum TransactionWriteError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidTransfer: "转入和转出账户不能相同"
+        case .missingAccountLedger: "所选账户没有所属账本"
+        case .accountLedgerMismatch: "普通流水必须保存到所选账户所属账本"
+        case .currencyMismatch: "暂不支持不同币种账户之间直接转账"
+        case .unexpectedDestinationAccount: "非转账流水不能设置转入账户"
         case .refundNotAllowed: "只能对支出账单退款"
         case .refundExceedsRemaining: "退款金额不能超过剩余可退金额"
         case .refundMissingAccount: "原账单没有可退款账户"

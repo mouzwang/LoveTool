@@ -10,6 +10,7 @@ final class SyncEngine {
     private(set) var pendingPIN: String?
     private(set) var discoveredPeers: [BonjourPeer] = []
     private(set) var isAutoSyncEnabled = false
+    private(set) var isExclusiveDataMigrationActive = false
 
     private let container: ModelContainer
     private let deviceID: UUID
@@ -20,6 +21,7 @@ final class SyncEngine {
     private var listener: BonjourSyncListener?
     private var didRegisterHandler = false
     private var isBackfilling = false
+    private var activeStoreMutationCount = 0
     private var foregroundInteractionSources: Set<String> = []
 
     init(
@@ -39,6 +41,7 @@ final class SyncEngine {
 
     func startAutoSync() {
         isAutoSyncEnabled = true
+        guard !isExclusiveDataMigrationActive else { return }
         startAdvertising()
         startBrowsing()
         statusText = "正在后台查找已配对设备"
@@ -106,6 +109,7 @@ final class SyncEngine {
     }
 
     func connect(to peer: BonjourPeer, pin: String? = nil) {
+        guard !isExclusiveDataMigrationActive else { return }
         let token = String(describing: peer.endpoint)
         guard connectingEndpoints.insert(token).inserted else { return }
         BonjourSyncConnector.connect(endpoint: peer.endpoint) { [weak self] transport in
@@ -117,6 +121,10 @@ final class SyncEngine {
     }
 
     func attach(_ transport: SyncTransport, outgoingPIN: String? = nil) {
+        guard !isExclusiveDataMigrationActive else {
+            transport.close()
+            return
+        }
         transports.append(transport)
         statusText = "已连接，正在后台同步"
         Task(priority: .utility) {
@@ -125,6 +133,11 @@ final class SyncEngine {
     }
 
     func ingest(_ envelopes: [ChangeEnvelope]) async throws -> [SyncApplyResult] {
+        guard !isExclusiveDataMigrationActive else {
+            throw SyncEngineError.exclusiveDataMigrationInProgress
+        }
+        activeStoreMutationCount += 1
+        defer { activeStoreMutationCount -= 1 }
         let deviceID = self.deviceID
         let container = self.container
         return try await Task.detached(priority: .utility) {
@@ -153,6 +166,11 @@ final class SyncEngine {
     }
 
     func resolve(_ conflict: SyncConflict, takeRemote: Bool) async throws {
+        guard !isExclusiveDataMigrationActive else {
+            throw SyncEngineError.exclusiveDataMigrationInProgress
+        }
+        activeStoreMutationCount += 1
+        defer { activeStoreMutationCount -= 1 }
         let deviceID = self.deviceID
         let container = self.container
         let conflictID = conflict.id
@@ -177,6 +195,34 @@ final class SyncEngine {
             live.resolutionRaw = takeRemote ? "takeRemote" : "keepLocal"
             try context.save()
         }.value
+    }
+
+    func beginExclusiveDataMigration() async {
+        guard !isExclusiveDataMigrationActive else { return }
+        isExclusiveDataMigrationActive = true
+        stopBrowsing()
+        stopAdvertising()
+        for transport in transports {
+            transport.close()
+        }
+        transports.removeAll()
+        while isBackfilling || activeStoreMutationCount > 0 {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        statusText = "账本迁移期间同步已暂停"
+    }
+
+    func endExclusiveDataMigration() {
+        guard isExclusiveDataMigrationActive else { return }
+        isExclusiveDataMigrationActive = false
+        guard isAutoSyncEnabled else {
+            statusText = "未连接"
+            return
+        }
+        startAdvertising()
+        startBrowsing()
+        statusText = "正在后台查找已配对设备"
+        Task(priority: .utility) { await self.backfillOffMainThread() }
     }
 
     private func registerLocalBroadcast() {
@@ -216,7 +262,7 @@ final class SyncEngine {
     }
 
     private func backfillOffMainThread() async {
-        guard !isBackfilling else { return }
+        guard !isBackfilling, !isExclusiveDataMigrationActive else { return }
         isBackfilling = true
         defer { isBackfilling = false }
         let deviceID = self.deviceID
@@ -396,5 +442,16 @@ enum PairingKey {
 
     static func transportKey(pin: String) -> Data {
         Data(SHA256.hash(data: Data("ledgerreplica.psk.\(pin)".utf8)))
+    }
+}
+
+enum SyncEngineError: LocalizedError {
+    case exclusiveDataMigrationInProgress
+
+    var errorDescription: String? {
+        switch self {
+        case .exclusiveDataMigrationInProgress:
+            "账本迁移正在执行，同步写入已暂停。"
+        }
     }
 }

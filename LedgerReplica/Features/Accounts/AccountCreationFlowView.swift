@@ -279,6 +279,7 @@ struct AccountTypeSelectionSheet: View {
 
 private struct AccountFormView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(ActiveLedgerManager.self) private var ledgerManager
     @Query(sort: \Ledger.sortOrder) private var ledgers: [Ledger]
 
     let option: AccountTypeOption
@@ -355,7 +356,9 @@ private struct AccountFormView: View {
         }
 
         let ledger: Ledger
-        if let existing = ledgers.first(where: { !$0.isArchived }) {
+        if let existing = ledgerManager.activeLedgerID.flatMap({ id in
+            ledgers.first(where: { $0.id == id && !$0.isArchived })
+        }) ?? ledgers.first(where: { !$0.isArchived }) {
             ledger = existing
         } else {
             ledger = Ledger(name: "默认账本", currencyCode: currencyCode)

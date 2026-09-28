@@ -81,7 +81,9 @@ struct LedgerReplicaApp: App {
                     catalog.refresh(from: modelContainer.mainContext)
                     catalog.prewarmSymbols()
                     Task { await TransactionMetadataStore.prepareRefundIndex() }
-                    syncEngine.startAutoSync()
+                    if !ProcessInfo.processInfo.arguments.contains("-ui-testing-ledger-split-fixture") {
+                        syncEngine.startAutoSync()
+                    }
                     Task.detached(priority: .utility) {
                         await GlobalSearchEngine.shared.buildIndexIfNeeded(container: modelContainer)
                     }
@@ -89,7 +91,9 @@ struct LedgerReplicaApp: App {
                 .environment(quickEntryRouter)
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
-                        syncEngine.startAutoSync()
+                        if !ProcessInfo.processInfo.arguments.contains("-ui-testing-ledger-split-fixture") {
+                            syncEngine.startAutoSync()
+                        }
                     } else if phase == .background {
                         syncEngine.enterBackground()
                     }

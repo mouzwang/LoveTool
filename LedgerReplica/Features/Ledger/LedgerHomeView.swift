@@ -239,28 +239,14 @@ private struct LedgerMonthContent: View {
         let start = interval?.start ?? month
         let end = interval?.end ?? month
         let confirmed = EntryStatus.confirmed.rawValue
-        let ledgerID = activeLedgerID
-        if includesLegacyEntries {
-            _entries = Query(
-                filter: #Predicate<LedgerEntry> { entry in
-                    entry.statusRaw == confirmed
-                        && entry.occurredAt >= start
-                        && entry.occurredAt < end
-                        && (entry.ledger == nil || entry.ledger?.id == ledgerID)
-                },
-                sort: [SortDescriptor(\LedgerEntry.occurredAt, order: .reverse)]
-            )
-        } else {
-            _entries = Query(
-                filter: #Predicate<LedgerEntry> { entry in
-                    entry.statusRaw == confirmed
-                        && entry.occurredAt >= start
-                        && entry.occurredAt < end
-                        && entry.ledger?.id == ledgerID
-                },
-                sort: [SortDescriptor(\LedgerEntry.occurredAt, order: .reverse)]
-            )
-        }
+        _entries = Query(
+            filter: #Predicate<LedgerEntry> { entry in
+                entry.statusRaw == confirmed
+                    && entry.occurredAt >= start
+                    && entry.occurredAt < end
+            },
+            sort: [SortDescriptor(\LedgerEntry.occurredAt, order: .reverse)]
+        )
         self.month = month
         self.activeLedgerID = activeLedgerID
         self.includesLegacyEntries = includesLegacyEntries
@@ -274,7 +260,13 @@ private struct LedgerMonthContent: View {
 
     var body: some View {
         let active = currentLedger
-        let currentScopedEntries = entries
+        let currentScopedEntries = entries.filter {
+            LedgerScope.contains(
+                $0,
+                ledgerID: activeLedgerID,
+                includesLegacyEntries: includesLegacyEntries
+            )
+        }
 
         if !searchText.isEmpty {
             let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

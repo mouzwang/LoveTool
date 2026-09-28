@@ -210,6 +210,7 @@
 		E7D7448AF6CF312891EACB66 /* icon_80.png in Resources */ = {isa = PBXBuildFile; fileRef = E0B623146B10248134E980A7 /* icon_80.png */; };
 		EA5E90FACA2FD436F4B2B417 /* finance_10.png in Resources */ = {isa = PBXBuildFile; fileRef = B57EBEEC6EA14E618E31C067 /* finance_10.png */; };
 		EC5C6F757B84CE821A0748DA /* DatabaseProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3214D9688CBB9DFA63C56642 /* DatabaseProvider.swift */; };
+		EDE4E42F19138F6C0C2036F8 /* LedgerScope.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29897DA17DEF083AC0F3F902 /* LedgerScope.swift */; };
 		EF1637FE9CC8EE0FB7207D90 /* AccountsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E59F551F6BC7653FBA0C74F /* AccountsView.swift */; };
 		F176D9D9F62194E544E553E2 /* daily_5.png in Resources */ = {isa = PBXBuildFile; fileRef = D44D5B7691426C6BE262F484 /* daily_5.png */; };
 		F1D91988E267E0E33FF3C709 /* work_15.png in Resources */ = {isa = PBXBuildFile; fileRef = 97DB166CD6A789CCD5BC0F29 /* work_15.png */; };
@@ -290,6 +291,7 @@
 		24C806B239FFDBA64137D8E1 /* food_15.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = food_15.png; sourceTree = "<group>"; };
 		25EDCB708FCDE31AAB8D463D /* icon_86.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_86.png; sourceTree = "<group>"; };
 		26276292E522E43D6A4EF902 /* icon_155.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_155.png; sourceTree = "<group>"; };
+		29897DA17DEF083AC0F3F902 /* LedgerScope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerScope.swift; sourceTree = "<group>"; };
 		2B13A048CD4A065016064B32 /* 护肤.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "护肤.png"; sourceTree = "<group>"; };
 		2B616FC534593CD4F0E60B8C /* travel_2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = travel_2.png; sourceTree = "<group>"; };
 		2C859DBCFF07FDEDEA55D19B /* icon_45.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_45.png; sourceTree = "<group>"; };
@@ -690,6 +692,7 @@
 			children = (
 				0131D9078900490CC4716E9F /* LedgerEnums.swift */,
 				C76B23F60A45EEAFF60CCC73 /* LedgerMath.swift */,
+				29897DA17DEF083AC0F3F902 /* LedgerScope.swift */,
 			);
 			path = Domain;
 			sourceTree = "<group>";
@@ -1187,6 +1190,7 @@
 				A21DA72057C27FE9E6340ECD /* LedgerModels.swift in Sources */,
 				1070F389069B4A8A08050F38 /* LedgerReplicaApp.swift in Sources */,
 				1C524B77326505A05D924720 /* LedgerSchema.swift in Sources */,
+				EDE4E42F19138F6C0C2036F8 /* LedgerScope.swift in Sources */,
 				49FD0CE0869B99229FAEC19E /* QuickEntryRouter.swift in Sources */,
 				85CB19AE44153CF99D7FC3AD /* QuickEntrySettingsView.swift in Sources */,
 				E24F15800055FFCCE8A377F4 /* QuickEntrySheet.swift in Sources */,

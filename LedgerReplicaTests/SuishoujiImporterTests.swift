@@ -78,6 +78,8 @@ final class SuishoujiImporterTests: XCTestCase {
         XCTAssertThrowsError(try XLSXReader.read(broken))
         for text in ["1x", "1.234", "NaN", "1e10", "9999999999999999999999", ""] { XCTAssertNil(SuishoujiParser.money(text), text) }
         XCTAssertEqual(SuishoujiParser.money("-12.34"), -1234)
+        XCTAssertEqual(SuishoujiParser.money("100。00"), 10_000)
+        XCTAssertEqual(SuishoujiParser.money("100．00"), 10_000)
         XCTAssertEqual(SuishoujiParser.money("17.670000000000002", exported: true), 1767)
         XCTAssertNil(SuishoujiParser.money("1.234", exported: true))
     }

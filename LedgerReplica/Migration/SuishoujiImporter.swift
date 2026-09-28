@@ -70,7 +70,10 @@ enum SuishoujiParser {
 
     // Strict decimal grammar avoids silently accepting malformed values or overflowing Int64.
     static func money(_ value: String, exported: Bool = false) -> Int64? {
-        let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = value
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "。", with: ".")
+            .replacingOccurrences(of: "．", with: ".")
         let grammar = exported ? #"^[+-]?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$"# : #"^[+-]?[0-9]+(\.[0-9]{1,2})?$"#
         guard value.range(of: grammar, options: .regularExpression) != nil,
               let number = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")),

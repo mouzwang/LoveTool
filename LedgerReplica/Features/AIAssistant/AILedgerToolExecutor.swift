@@ -187,13 +187,18 @@ struct AILedgerToolExecutor {
         if kind == .transfer {
             destination = try matchAccount(
                 named: arguments["destination_account_name"] as? String,
-                role: "目标账户"
+                role: "目标账户",
+                includesAllLedgers: true
             )
             if destination?.id == account.id {
                 throw AIToolError("转账的两个账户不能相同")
             }
         }
-        let category = matchCategory(named: arguments["category_name"] as? String, kind: kind)
+        let category = matchCategory(
+            named: arguments["category_name"] as? String,
+            kind: kind,
+            ledgerID: account.ledger?.id
+        )
         let occurredAt = try parseOccurredAt(arguments["occurred_at"])
         let note = arguments["note"] as? String ?? ""
 
@@ -229,19 +234,23 @@ struct AILedgerToolExecutor {
         if kind != .transfer { destination = nil }
 
         if let accountName = arguments["account_name"] as? String, !accountName.isEmpty {
-            let matched = try matchAccount(named: accountName)
+            let matched = try matchAccount(named: accountName, ledgerID: entry.ledger?.id)
             sourceAccount = matched
             if kind != .transfer { destination = nil }
         }
         if let destinationName = arguments["destination_account_name"] as? String, !destinationName.isEmpty {
-            destination = try matchAccount(named: destinationName, role: "目标账户")
+            destination = try matchAccount(
+                named: destinationName,
+                role: "目标账户",
+                includesAllLedgers: true
+            )
         }
         if kind == .transfer, destination == nil || destination?.id == sourceAccount?.id {
             throw AIToolError("转账需要提供与源账户不同的目标账户")
         }
 
         let rawCategory = arguments["category_name"] as? String
-        let category = matchCategory(named: rawCategory, kind: kind)
+        let category = matchCategory(named: rawCategory, kind: kind, ledgerID: sourceAccount?.ledger?.id)
         let categoryName = category?.name
             ?? (rawCategory == nil ? entry.categoryName : rawCategory)
             ?? defaultCategoryName(for: kind)
@@ -298,9 +307,13 @@ struct AILedgerToolExecutor {
         let account = (arguments["account_name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let keyword = (arguments["keyword"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let limit = (arguments["limit"] as? Int) ?? 20
+        let activeLedger = ActiveLedgerManager.shared.activeLedger(in: context)
 
         let filtered = entries.filter { entry in
             guard entry.status == .confirmed else { return false }
+            guard LedgerScope.contains(entry, ledgerID: activeLedger.id, includesLegacyEntries: activeLedger.isDefault) else {
+                return false
+            }
             if let from, entry.occurredAt < from { return false }
             if let to, entry.occurredAt > to { return false }
             if let category, !entry.categoryName.localizedCaseInsensitiveContains(category) { return false }
@@ -340,7 +353,8 @@ struct AILedgerToolExecutor {
 
     private func listAccounts() -> AIToolExecutionResult {
         let accounts = (try? context.fetch(FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
-        let selectable = accounts.filter { !$0.isArchived && $0.isSelectable }
+        let ledgerID = ActiveLedgerManager.shared.activeLedger(in: context).id
+        let selectable = accounts.filter { !$0.isArchived && $0.isSelectable && $0.ledger?.id == ledgerID }
         let items: [[String: Any]] = selectable.map { account in
             [
                 "name": account.name,
@@ -365,8 +379,9 @@ struct AILedgerToolExecutor {
         let categories = try context.fetch(
             FetchDescriptor<LedgerCategory>(sortBy: [SortDescriptor(\.sortOrder)])
         )
+        let ledgerID = ActiveLedgerManager.shared.activeLedger(in: context).id
         let names = categories
-            .filter { $0.kind == kind && !$0.isArchived }
+            .filter { $0.kind == kind && !$0.isArchived && $0.ledger?.id == ledgerID }
             .sorted { $0.sortOrder < $1.sortOrder }
             .map { category in
                 if let parentID = category.parentSourceIdentifier,
@@ -401,7 +416,10 @@ struct AILedgerToolExecutor {
 
     func systemPrompt(defaultAccountID: UUID? = nil) -> String {
         let allAccounts = (try? context.fetch(FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
-        let selectableAccounts = allAccounts.filter { !$0.isArchived && $0.isSelectable }
+        let ledgerID = ActiveLedgerManager.shared.activeLedger(in: context).id
+        let selectableAccounts = allAccounts.filter {
+            !$0.isArchived && $0.isSelectable && $0.ledger?.id == ledgerID
+        }
         let accounts = AIOptionExtractor.rankAccountsByUsage(accounts: selectableAccounts, context: context)
         let accountList = accounts.map { "- \($0.name)（\($0.typeName)）" }.joined(separator: "\n")
 
@@ -410,7 +428,7 @@ struct AILedgerToolExecutor {
         )) ?? []
         let categoryPaths: (EntryKind) -> String = { kind in
             categories
-                .filter { $0.kind == kind && !$0.isArchived }
+                .filter { $0.kind == kind && !$0.isArchived && $0.ledger?.id == ledgerID }
                 .sorted { $0.sortOrder < $1.sortOrder }
                 .map { category in
                     if let parentID = category.parentSourceIdentifier,
@@ -456,10 +474,20 @@ struct AILedgerToolExecutor {
 
     // MARK: - Matching Helpers
 
-    private func matchAccount(named raw: String?, role: String = "账户") throws -> Account {
+    private func matchAccount(
+        named raw: String?,
+        role: String = "账户",
+        ledgerID: UUID? = nil,
+        includesAllLedgers: Bool = false
+    ) throws -> Account {
         guard let raw, !raw.isEmpty else { throw AIToolError("请告诉我使用哪个\(role)") }
         let accounts = try context.fetch(FetchDescriptor<Account>())
-        let selectable = accounts.filter { !$0.isArchived && $0.isSelectable }
+        let targetLedgerID = ledgerID ?? ActiveLedgerManager.shared.activeLedger(in: context).id
+        let selectable = accounts.filter {
+            !$0.isArchived
+                && $0.isSelectable
+                && (includesAllLedgers || $0.ledger?.id == targetLedgerID)
+        }
         let normalized = Self.normalize(raw)
         if let exact = selectable.first(where: { Self.normalize($0.name) == normalized }) {
             return exact
@@ -472,10 +500,13 @@ struct AILedgerToolExecutor {
         throw AIToolError("找不到名为「\(raw)」的账户")
     }
 
-    private func matchCategory(named raw: String?, kind: EntryKind) -> LedgerCategory? {
+    private func matchCategory(named raw: String?, kind: EntryKind, ledgerID: UUID? = nil) -> LedgerCategory? {
         guard let raw, !raw.isEmpty else { return nil }
         let categories = (try? context.fetch(FetchDescriptor<LedgerCategory>())) ?? []
-        let pool = categories.filter { $0.kind == kind && !$0.isArchived }
+        let targetLedgerID = ledgerID ?? ActiveLedgerManager.shared.activeLedger(in: context).id
+        let pool = categories.filter {
+            $0.kind == kind && !$0.isArchived && $0.ledger?.id == targetLedgerID
+        }
         let normalized = Self.normalize(raw)
         if let exactPath = pool.first(where: { category in
             Self.normalize(categoryPath(for: category, categories: pool)) == normalized
@@ -507,6 +538,10 @@ struct AILedgerToolExecutor {
         )
         guard let entry = try context.fetch(descriptor).first else {
             throw AIToolError("找不到对应的流水")
+        }
+        let activeLedger = ActiveLedgerManager.shared.activeLedger(in: context)
+        guard LedgerScope.contains(entry, ledgerID: activeLedger.id, includesLegacyEntries: activeLedger.isDefault) else {
+            throw AIToolError("当前账本中找不到对应的流水")
         }
         return entry
     }

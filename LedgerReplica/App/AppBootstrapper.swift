@@ -37,7 +37,11 @@ enum AppBootstrapper {
 
             var ledgerDescriptor = FetchDescriptor<Ledger>()
             ledgerDescriptor.fetchLimit = 1
-            guard try context.fetch(ledgerDescriptor).isEmpty else {
+            if let existingLedger = try context.fetch(ledgerDescriptor).first {
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-ui-testing-ledger-split-fixture") {
+                }
+                #endif
                 try repairImportedAccountStatusSemanticsIfNeeded(in: context)
                 try repairTransactionIntegrityIfNeeded(in: context)
                 try repairLegacyDiscountsIfNeeded(in: context)
@@ -117,6 +121,8 @@ enum AppBootstrapper {
             try context.save()
 
             #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-ui-testing-ledger-split-fixture") {
+            }
             if ProcessInfo.processInfo.arguments.contains("-ui-testing-performance-fixture") {
                 try seedPerformanceFixture(in: context, ledger: ledger)
             }
@@ -137,6 +143,7 @@ enum AppBootstrapper {
     }
 
     #if DEBUG
+
     private static func seedPerformanceFixture(in context: ModelContext, ledger: Ledger) throws {
         let accounts: [Account] = (0..<60).map { index in
             let account = Account(

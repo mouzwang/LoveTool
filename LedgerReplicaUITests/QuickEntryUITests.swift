@@ -25,7 +25,9 @@ final class QuickEntryUITests: XCTestCase {
         firstPrompt.name = "QuickEntry-shortcut-first-prompt"
         firstPrompt.lifetime = .keepAlways
         add(firstPrompt)
-        shortcuts.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.165)).tap()
+        let manualAmountOption = shortcutsUI.staticTexts["手动输入其他金额"]
+        XCTAssertTrue(manualAmountOption.waitForExistence(timeout: 5))
+        manualAmountOption.tap()
         sleep(2)
         let manualPrompt = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         manualPrompt.name = "QuickEntry-manual-amount-prompt"
@@ -35,7 +37,11 @@ final class QuickEntryUITests: XCTestCase {
         XCTAssertTrue(amountField.waitForExistence(timeout: 5))
         amountField.tap()
         amountField.typeText("12.34")
-        XCTAssertEqual(amountField.value as? String, "12。34")
+        let typedAmount = amountField.value as? String
+        XCTAssertTrue(
+            typedAmount == "12.34" || typedAmount == "12。34",
+            "系统数字键盘应保留可解析的小数金额：\(typedAmount ?? "nil")"
+        )
         shortcutsUI.buttons.matching(NSPredicate(format: "label == %@", "Done")).firstMatch.tap()
         sleep(2)
         let accountPrompt = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

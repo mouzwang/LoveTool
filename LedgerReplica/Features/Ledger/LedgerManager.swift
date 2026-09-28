@@ -423,6 +423,14 @@ final class ActiveLedgerManager {
     }
 
     func delete(ledger: Ledger, in context: ModelContext) throws {
+        let entries = try context.fetch(FetchDescriptor<LedgerEntry>())
+        let linkedCrossLedgerTransfers = entries.filter {
+            LedgerScope.isCrossLedgerTransfer($0) && LedgerScope.contains($0, ledgerID: ledger.id)
+        }
+        guard linkedCrossLedgerTransfers.isEmpty else {
+            throw LedgerDeletionError.hasCrossLedgerTransfers(linkedCrossLedgerTransfers.count)
+        }
+
         if cachedLedger?.id == ledger.id {
             cachedLedger = nil
         }
@@ -455,6 +463,17 @@ final class ActiveLedgerManager {
     /// 获取当前活跃账本
     func activeLedger(in context: ModelContext) -> Ledger {
         resolveActiveLedger(in: context)
+    }
+}
+
+enum LedgerDeletionError: LocalizedError, Equatable {
+    case hasCrossLedgerTransfers(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .hasCrossLedgerTransfers(let count):
+            "该账本仍关联 \(count) 笔跨账本转账。为保护另一账本的流水和余额，请先保留或归档此账本。"
+        }
     }
 }
 

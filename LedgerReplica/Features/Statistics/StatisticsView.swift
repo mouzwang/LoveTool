@@ -2,6 +2,8 @@ import SwiftData
 import SwiftUI
 
 struct StatisticsView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(ActiveLedgerManager.self) private var ledgerManager
     @Query private var entries: [LedgerEntry]
     @State private var period = "月"
 
@@ -18,7 +20,14 @@ struct StatisticsView: View {
     }
 
     private var summary: LedgerMonthSummary {
-        LedgerMath.monthSummary(entries: entries, containing: .now)
+        LedgerMath.monthSummary(entries: scopedEntries, containing: .now)
+    }
+
+    private var scopedEntries: [LedgerEntry] {
+        let ledger = ledgerManager.activeLedger(in: modelContext)
+        return entries.filter {
+            LedgerScope.contains($0, ledgerID: ledger.id, includesLegacyEntries: ledger.isDefault)
+        }
     }
 
     var body: some View {
@@ -49,7 +58,7 @@ struct StatisticsView: View {
                         Image(systemName: "chart.bar")
                             .font(.system(size: 72, weight: .thin))
                             .foregroundStyle(Color(hex: "D9D9DC"))
-                        Text(entries.isEmpty ? "暂无统计数据" : "图表计算将在统计迭代中补齐")
+                        Text(scopedEntries.isEmpty ? "暂无统计数据" : "图表计算将在统计迭代中补齐")
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)

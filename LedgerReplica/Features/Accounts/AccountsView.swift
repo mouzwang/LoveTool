@@ -2,6 +2,8 @@ import SwiftData
 import SwiftUI
 
 struct AccountsView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(ActiveLedgerManager.self) private var ledgerManager
     @Environment(RowSwipeController.self) private var swipeController
     @Query(
         filter: #Predicate<Account> { account in !account.isArchived },
@@ -21,8 +23,10 @@ struct AccountsView: View {
     }
 
     var body: some View {
-        let accountsByGroup = AccountGrouping.group(accounts)
-        let includedBalances = accounts
+        let activeLedgerID = ledgerManager.activeLedger(in: modelContext).id
+        let currentAccounts = accounts.filter { $0.ledger?.id == activeLedgerID }
+        let accountsByGroup = AccountGrouping.group(currentAccounts)
+        let includedBalances = currentAccounts
             .filter(\.includesInNetWorth)
             .map { $0.currentBalanceMinor ?? $0.openingBalanceMinor }
         let totalAssetsMinor = includedBalances.filter { $0 > 0 }.reduce(0, +)
@@ -91,7 +95,7 @@ struct AccountsView: View {
                         BorrowCard(title: "总借出", symbol: "arrow.up", tint: AppTheme.income)
                     }
 
-                    if accounts.isEmpty {
+                    if currentAccounts.isEmpty {
                         Text("暂无数据")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(Color(hex: "D5D5D7"))
@@ -128,7 +132,7 @@ struct AccountsView: View {
             .background(AppTheme.canvas)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: UUID.self) { accountID in
-                if let account = accounts.first(where: { $0.id == accountID }) {
+                if let account = currentAccounts.first(where: { $0.id == accountID }) {
                     AccountDetailView(account: account)
                         .onAppear { swipeController.closeAll() }
                 } else {
@@ -146,7 +150,7 @@ struct AccountsView: View {
             .sheet(isPresented: $showSortView, onDismiss: {
                 groupOrder = AccountGroupOrder.load()
             }) {
-                AccountSortView(accounts: accounts)
+                AccountSortView(accounts: currentAccounts)
             }
             .sheet(isPresented: $showGlobalSearch) {
                 GlobalSearchView()

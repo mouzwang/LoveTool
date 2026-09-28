@@ -439,6 +439,8 @@ struct LedgerManagementView: View {
         sort: [SortDescriptor(\.updatedAt, order: .reverse)]
     ) private var archivedLedgers: [Ledger]
 
+    @Query private var allEntries: [LedgerEntry]
+
     @State private var showsEditor = false
     @State private var editingLedger: Ledger? = nil
     @State private var ledgerToDelete: Ledger? = nil
@@ -467,7 +469,7 @@ struct LedgerManagementView: View {
                                         .clipShape(Capsule())
                                 }
                             }
-                            Text("币种: \(ledger.currencyCode) · 流水 \(ledger.entries.count) 笔")
+                            Text("币种: \(ledger.currencyCode) · 流水 \(visibleEntryCount(for: ledger)) 笔")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -518,7 +520,7 @@ struct LedgerManagementView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(ledger.name)
                                     .foregroundStyle(.secondary)
-                                Text("流水 \(ledger.entries.count) 笔")
+                                Text("流水 \(visibleEntryCount(for: ledger)) 笔")
                                     .font(.caption)
                                     .foregroundStyle(.tertiary)
                             }
@@ -581,7 +583,7 @@ struct LedgerManagementView: View {
             }
             Button("取消", role: .cancel) {}
         } message: { ledger in
-            Text("删除【\(ledger.name)】将连带删除其关联的 \(ledger.entries.count) 笔流水与分类，此操作不可撤销！")
+            Text("删除【\(ledger.name)】将连带删除其关联的 \(visibleEntryCount(for: ledger)) 笔流水与分类；存在跨账本转账时系统会拒绝删除。")
         }
         .alert("提示", isPresented: Binding(
             get: { alertMessage != nil },
@@ -601,5 +603,11 @@ struct LedgerManagementView: View {
             item.updatedAt = .now
         }
         try? modelContext.save()
+    }
+
+    private func visibleEntryCount(for ledger: Ledger) -> Int {
+        allEntries.filter {
+            LedgerScope.contains($0, ledgerID: ledger.id, includesLegacyEntries: ledger.isDefault)
+        }.count
     }
 }

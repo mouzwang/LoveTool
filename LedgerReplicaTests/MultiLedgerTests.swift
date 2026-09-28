@@ -46,6 +46,147 @@ final class MultiLedgerTests: XCTestCase {
         XCTAssertTrue(ledgerCategories.contains(where: { $0.name == "三餐" && $0.parentSourceIdentifier != nil }))
     }
 
+    func testCrossLedgerTransferKeepsSingleEntryAndIsVisibleInBothLedgers() throws {
+        let ledgerA = Ledger(name: "测试账本甲", currencyCode: "CNY")
+        let ledgerB = Ledger(name: "测试账本乙", currencyCode: "CNY")
+        let source = Account(
+            name: "招商银行",
+            kind: .debitCard,
+            typeName: "储蓄卡",
+            systemSymbol: "creditcard",
+            colorHex: "FF0000",
+            openingBalanceMinor: 10_000,
+            ledger: ledgerA
+        )
+        let destination = Account(
+            name: "测试工资卡",
+            kind: .debitCard,
+            typeName: "储蓄卡",
+            systemSymbol: "creditcard",
+            colorHex: "00FF00",
+            openingBalanceMinor: 2_000,
+            ledger: ledgerB
+        )
+        context.insert(ledgerA)
+        context.insert(ledgerB)
+        context.insert(source)
+        context.insert(destination)
+
+        let entry = try TransactionWriter.save(
+            draft: TransactionDraft(
+                kind: .transfer,
+                amountMinor: 1_500,
+                categoryName: "账户转账",
+                categorySourceIdentifier: nil,
+                note: "跨账本",
+                occurredAt: .now,
+                sourceAccount: source,
+                destinationAccount: destination,
+                ledger: ledgerA
+            ),
+            in: context
+        )
+
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<LedgerEntry>()), 1)
+        XCTAssertEqual(entry.postings.count, 2)
+        XCTAssertEqual(entry.ledger?.id, ledgerA.id)
+        XCTAssertEqual(source.currentBalanceMinor, 8_500)
+        XCTAssertEqual(destination.currentBalanceMinor, 3_500)
+        XCTAssertTrue(LedgerScope.contains(entry, ledgerID: ledgerA.id))
+        XCTAssertTrue(LedgerScope.contains(entry, ledgerID: ledgerB.id))
+        XCTAssertTrue(LedgerScope.isCrossLedgerTransfer(entry))
+        XCTAssertEqual(LedgerScope.sourceLedgerID(for: entry), ledgerA.id)
+        XCTAssertEqual(LedgerScope.destinationLedgerID(for: entry), ledgerB.id)
+    }
+
+    func testOrdinaryTransactionRejectsMismatchedLedger() throws {
+        let ledgerA = Ledger(name: "测试账本甲", currencyCode: "CNY")
+        let ledgerB = Ledger(name: "测试账本乙", currencyCode: "CNY")
+        let account = Account(
+            name: "招商银行",
+            kind: .debitCard,
+            typeName: "储蓄卡",
+            systemSymbol: "creditcard",
+            colorHex: "FF0000",
+            openingBalanceMinor: 10_000,
+            ledger: ledgerA
+        )
+        context.insert(ledgerA)
+        context.insert(ledgerB)
+        context.insert(account)
+
+        XCTAssertThrowsError(
+            try TransactionWriter.save(
+                draft: TransactionDraft(
+                    kind: .expense,
+                    amountMinor: 500,
+                    categoryName: "餐饮",
+                    categorySourceIdentifier: nil,
+                    note: "",
+                    occurredAt: .now,
+                    sourceAccount: account,
+                    destinationAccount: nil,
+                    ledger: ledgerB
+                ),
+                in: context
+            )
+        ) { error in
+            XCTAssertEqual(error as? TransactionWriteError, .accountLedgerMismatch)
+        }
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<LedgerEntry>()), 0)
+        XCTAssertEqual(account.currentBalanceMinor, 10_000)
+    }
+
+    func testDeletingLedgerWithCrossLedgerTransferIsBlocked() throws {
+        let ledgerA = Ledger(name: "测试账本甲", currencyCode: "CNY")
+        let ledgerB = Ledger(name: "测试账本乙", currencyCode: "CNY")
+        let source = Account(
+            name: "招商银行",
+            kind: .debitCard,
+            typeName: "储蓄卡",
+            systemSymbol: "creditcard",
+            colorHex: "FF0000",
+            openingBalanceMinor: 10_000,
+            ledger: ledgerA
+        )
+        let destination = Account(
+            name: "测试工资卡",
+            kind: .debitCard,
+            typeName: "储蓄卡",
+            systemSymbol: "creditcard",
+            colorHex: "00FF00",
+            openingBalanceMinor: 2_000,
+            ledger: ledgerB
+        )
+        context.insert(ledgerA)
+        context.insert(ledgerB)
+        context.insert(source)
+        context.insert(destination)
+        _ = try TransactionWriter.save(
+            draft: TransactionDraft(
+                kind: .transfer,
+                amountMinor: 1_500,
+                categoryName: "账户转账",
+                categorySourceIdentifier: nil,
+                note: "跨账本",
+                occurredAt: .now,
+                sourceAccount: source,
+                destinationAccount: destination,
+                ledger: ledgerA
+            ),
+            in: context
+        )
+
+        XCTAssertThrowsError(try ActiveLedgerManager().delete(ledger: ledgerA, in: context)) { error in
+            XCTAssertEqual(error as? LedgerDeletionError, .hasCrossLedgerTransfers(1))
+        }
+        XCTAssertThrowsError(try ActiveLedgerManager().delete(ledger: ledgerB, in: context)) { error in
+            XCTAssertEqual(error as? LedgerDeletionError, .hasCrossLedgerTransfers(1))
+        }
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<LedgerEntry>()), 1)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<Posting>()), 2)
+    }
+
     func testQuickReceiptChoicesRespectDefaultLedgerAndCategoryOwnership() throws {
         let personal = Ledger(name: "个人", currencyCode: "CNY")
         let family = Ledger(name: "家庭", currencyCode: "CNY")
@@ -200,18 +341,17 @@ final class MultiLedgerTests: XCTestCase {
         context.insert(account)
 
         // Legacy entry without ledger pointer
-        let legacyDraft = TransactionDraft(
+        let legacyEntry = LedgerEntry(
             kind: .expense,
             amountMinor: 1_500,
             categoryName: "日用",
-            categorySourceIdentifier: nil,
             note: "老数据",
             occurredAt: .now,
-            sourceAccount: account,
-            destinationAccount: nil,
             ledger: nil
         )
-        let legacyEntry = try TransactionWriter.save(draft: legacyDraft, in: context)
+        context.insert(legacyEntry)
+        context.insert(Posting(amountMinor: -1_500, account: account, entry: legacyEntry))
+        try context.save()
         XCTAssertNil(legacyEntry.ledger)
 
         let allEntries = try context.fetch(FetchDescriptor<LedgerEntry>())
