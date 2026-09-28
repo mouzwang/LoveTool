@@ -409,6 +409,7 @@ enum AppBootstrapper {
         defaults.set(true, forKey: expenseIncomeColorsRepairKey)
     }
 
+
 }
 
 enum PersistentStoreIntegrityRepair {
