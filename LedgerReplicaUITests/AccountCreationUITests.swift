@@ -78,6 +78,94 @@ final class AccountCreationUITests: XCTestCase {
         screenshot.lifetime = .keepAlways
         add(screenshot)
     }
+
+    func testAssetsBorrowAndLendCardsUpdateDynamically() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-reset"]
+        app.launch()
+
+        let assetsTab = app.buttons["资产"]
+        XCTAssertTrue(assetsTab.waitForExistence(timeout: 5))
+        assetsTab.tap()
+
+        let borrowInCard = app.descendants(matching: .any).matching(identifier: "assets_total_borrow_in_card").firstMatch
+        let borrowOutCard = app.descendants(matching: .any).matching(identifier: "assets_total_borrow_out_card").firstMatch
+        XCTAssertTrue(borrowInCard.waitForExistence(timeout: 5))
+        XCTAssertTrue(borrowOutCard.waitForExistence(timeout: 5))
+
+        let borrowInAmount = app.staticTexts["assets_total_borrow_in_amount"]
+        let borrowOutAmount = app.staticTexts["assets_total_borrow_out_amount"]
+        XCTAssertEqual(borrowInAmount.label, "¥0.00")
+        XCTAssertEqual(borrowOutAmount.label, "¥0.00")
+
+        let initialScreenshot = XCTAttachment(screenshot: app.screenshot())
+        initialScreenshot.name = "Assets-borrow-cards-initial"
+        initialScreenshot.lifetime = .keepAlways
+        add(initialScreenshot)
+
+        // 1. Add a receivable account (借出)
+        let addAccount = app.buttons["添加账户"].firstMatch
+        XCTAssertTrue(addAccount.waitForExistence(timeout: 5))
+        addAccount.tap()
+
+        let searchField = app.searchFields["搜索账户类型"]
+        if searchField.waitForExistence(timeout: 3) {
+            searchField.tap()
+            searchField.typeText("借出\n")
+        }
+
+        let lentOption = app.buttons["account_type_option_lent"]
+        XCTAssertTrue(lentOption.waitForExistence(timeout: 5))
+        lentOption.tap()
+
+        let nameField = app.textFields["account-name-field"]
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5))
+        nameField.tap()
+        nameField.clearAndType("借出小明")
+
+        let balanceField = app.textFields["account-balance-field"]
+        balanceField.tap()
+        balanceField.clearAndType("1200")
+
+        app.buttons["save-account-button"].tap()
+
+        XCTAssertTrue(app.staticTexts["借出小明"].waitForExistence(timeout: 5))
+        XCTAssertEqual(borrowOutAmount.label, "¥1,200.00")
+        XCTAssertEqual(borrowInAmount.label, "¥0.00")
+
+        // 2. Add a payable account (借入)
+        addAccount.tap()
+        sleep(1)
+
+        let searchField2 = app.searchFields["搜索账户类型"]
+        if searchField2.waitForExistence(timeout: 5) {
+            searchField2.tap()
+            sleep(1)
+            searchField2.typeText("借入\n")
+        }
+
+        let borrowOption = app.buttons["account_type_option_borrowed"]
+        XCTAssertTrue(borrowOption.waitForExistence(timeout: 5))
+        borrowOption.tap()
+
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5))
+        nameField.tap()
+        nameField.clearAndType("朋友借入")
+
+        balanceField.tap()
+        balanceField.clearAndType("3500")
+
+        app.buttons["save-account-button"].tap()
+
+        XCTAssertTrue(app.staticTexts["朋友借入"].waitForExistence(timeout: 5))
+        XCTAssertEqual(borrowInAmount.label, "¥3,500.00")
+        XCTAssertEqual(borrowOutAmount.label, "¥1,200.00")
+
+        let updatedScreenshot = XCTAttachment(screenshot: app.screenshot())
+        updatedScreenshot.name = "Assets-borrow-cards-updated"
+        updatedScreenshot.lifetime = .keepAlways
+        add(updatedScreenshot)
+    }
 }
 
 private extension XCUIElement {

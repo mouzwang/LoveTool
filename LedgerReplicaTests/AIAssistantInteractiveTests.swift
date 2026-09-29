@@ -603,4 +603,85 @@ final class AIAssistantInteractiveTests: XCTestCase {
         let kind5 = AIOptionExtractor.detectClarificationKind(text: "确定要放弃修改吗？", options: ["确定", "取消"], context: context)
         XCTAssertEqual(kind5, .none)
     }
+
+    func testTrimHistoryPreservesSystemAndToolCallIntegrity() {
+        let messages: [AIAssistantMessage] = [
+            .system("System instructions"),
+            .user("Round 1"),
+            .assistant(content: "Reply 1", toolCalls: nil),
+            .user("Round 2"),
+            .assistant(content: nil, toolCalls: [AIToolCall(id: "call_1", name: "query", argumentsJSON: "{}")]),
+            .toolResult(id: "call_1", name: "query", payloadJSON: "{\"result\":1}"),
+            .assistant(content: "Reply 2", toolCalls: nil),
+            .user("Round 3"),
+            .assistant(content: nil, toolCalls: [AIToolCall(id: "call_2", name: "save", argumentsJSON: "{}")]),
+            .toolResult(id: "call_2", name: "save", payloadJSON: "{\"ok\":true}"),
+            .assistant(content: "Reply 3", toolCalls: nil)
+        ]
+
+        let trimmed = AIAssistantSession.trimHistory(messages, maxMessages: 6)
+        XCTAssertEqual(trimmed.first?.role, "system")
+        XCTAssertEqual(trimmed[1].role, "user")
+        XCTAssertEqual(trimmed[1].content, "Round 3")
+        XCTAssertEqual(trimmed[2].role, "assistant")
+        XCTAssertEqual(trimmed[2].toolCalls?.first?.id, "call_2")
+        XCTAssertEqual(trimmed[3].role, "tool")
+        XCTAssertEqual(trimmed[3].toolCallID, "call_2")
+        XCTAssertEqual(trimmed[4].role, "assistant")
+        XCTAssertEqual(trimmed[4].content, "Reply 3")
+        XCTAssertEqual(trimmed.count, 5)
+    }
+
+    func testThinkTagStreamParserSplitsChunksAndBuffers() {
+        var parser = ThinkTagStreamParser()
+        let chunks = [
+            "Hello, ",
+            "<thi",
+            "nk>Let me consider",
+            " the options carefully.</th",
+            "ink>Done!",
+            " Additional message."
+        ]
+
+        var deltas: [ThinkTagStreamParser.Delta] = []
+        for chunk in chunks {
+            deltas.append(contentsOf: parser.process(chunk: chunk))
+        }
+        deltas.append(contentsOf: parser.finish())
+
+        var contentText = ""
+        var thinkingText = ""
+        for delta in deltas {
+            switch delta {
+            case .content(let s): contentText += s
+            case .thinking(let s): thinkingText += s
+            }
+        }
+
+        XCTAssertEqual(contentText, "Hello, Done! Additional message.")
+        XCTAssertEqual(thinkingText, "Let me consider the options carefully.")
+        XCTAssertFalse(parser.isInsideThinkTag)
+    }
+
+    func testThinkTagStreamParserHandlesNonThinkAngleBrackets() {
+        var parser = ThinkTagStreamParser()
+        let chunks = ["This is < 5 and > 2", " and <this is not think> end"]
+        var deltas: [ThinkTagStreamParser.Delta] = []
+        for chunk in chunks {
+            deltas.append(contentsOf: parser.process(chunk: chunk))
+        }
+        deltas.append(contentsOf: parser.finish())
+
+        var contentText = ""
+        var thinkingText = ""
+        for delta in deltas {
+            switch delta {
+            case .content(let s): contentText += s
+            case .thinking(let s): thinkingText += s
+            }
+        }
+
+        XCTAssertEqual(contentText, "This is < 5 and > 2 and <this is not think> end")
+        XCTAssertTrue(thinkingText.isEmpty)
+    }
 }

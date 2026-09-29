@@ -437,4 +437,45 @@ final class TransactionWriterTests: XCTestCase {
         XCTAssertEqual(account.currentBalanceMinor, 10_000)
     }
 
+
+    func testZeroAmountEntryAllowedAndUpdatesBalances() throws {
+        let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: Schema(versionedSchema: LedgerSchemaV4.self), configurations: configuration)
+        let context = container.mainContext
+        let ledger = Ledger(name: "默认账本", currencyCode: "CNY")
+        let account = Account(
+            name: "招商银行",
+            kind: .debitCard,
+            typeName: "储蓄卡",
+            systemSymbol: "creditcard.fill",
+            colorHex: "F6B51F",
+            openingBalanceMinor: 5_000,
+            ledger: ledger
+        )
+        context.insert(ledger)
+        context.insert(account)
+
+        // 0-amount expense (e.g. 0元购, 赠品打卡)
+        let draft = TransactionDraft(
+            kind: .expense,
+            amountMinor: 0,
+            categoryName: "餐饮",
+            categorySourceIdentifier: nil,
+            note: "免费试吃",
+            occurredAt: .now,
+            sourceAccount: account,
+            destinationAccount: nil,
+            ledger: ledger
+        )
+        let entry = try TransactionWriter.save(draft: draft, in: context)
+        XCTAssertEqual(entry.amountMinor, 0)
+        XCTAssertEqual(entry.postings.count, 1)
+        XCTAssertEqual(entry.postings.first?.amountMinor, 0)
+        XCTAssertEqual(account.currentBalanceMinor, 5_000)
+
+        // MoneyValue parsing 0 and 0.00
+        XCTAssertEqual(MoneyValue.minorUnits(from: "0", allowsNegative: false), 0)
+        XCTAssertEqual(MoneyValue.minorUnits(from: "0.00", allowsNegative: false), 0)
+        XCTAssertEqual(MoneyValue.minorUnits(from: "0.0", allowsNegative: false), 0)
+    }
 }

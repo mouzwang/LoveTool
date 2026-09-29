@@ -13,6 +13,8 @@ struct QuickEntrySheet: View {
     @State private var selectedKind: EntryKind = .expense
     @State private var note = ""
     @State private var showSaveSuccess = false
+    @State private var errorMessage: String?
+    @State private var showErrorAlert = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,6 +63,11 @@ struct QuickEntrySheet: View {
                     .transition(.scale.combined(with: .opacity))
             }
         }
+        .alert("保存提示", isPresented: $showErrorAlert) {
+            Button("确定", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "发生未知错误，请重试。")
+        }
     }
 
     // MARK: - Amount Header
@@ -73,11 +80,14 @@ struct QuickEntrySheet: View {
                 .font(.system(size: 44, weight: .bold, design: .rounded))
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
+                .accessibilityIdentifier("quick_entry_amount_text")
             Spacer()
         }
         .foregroundStyle(amountTint)
         .padding(.horizontal, 24)
         .padding(.vertical, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("quick_entry_amount_header")
     }
 
     private var amountTint: Color {
@@ -209,6 +219,7 @@ struct QuickEntrySheet: View {
                 RoundedRectangle(cornerRadius: 10)
                     .stroke(Color.gray.opacity(0.15), lineWidth: 1)
             )
+            .accessibilityIdentifier("quick_entry_note_field")
     }
 
     // MARK: - Keypad
@@ -234,6 +245,7 @@ struct QuickEntrySheet: View {
                                     .foregroundStyle(.white)
                             }
                             .buttonStyle(.tactile)
+                            .accessibilityIdentifier("quick_entry_confirm_button")
                         } else {
                             Button(action: { handleKey(key) }) {
                                 Group {
@@ -254,6 +266,7 @@ struct QuickEntrySheet: View {
                                 .foregroundStyle(.primary)
                             }
                             .buttonStyle(.tactile)
+                            .accessibilityIdentifier("quick_entry_key_\(key)")
                         }
                     }
                 }
@@ -279,6 +292,7 @@ struct QuickEntrySheet: View {
         }
         .padding(32)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .accessibilityIdentifier("quick_entry_save_success")
     }
 
     // MARK: - Logic
@@ -339,15 +353,28 @@ struct QuickEntrySheet: View {
 
     private func saveEntry() {
         guard let accountID = selectedAccountID,
-              let category = selectedCategory else { return }
+              let category = selectedCategory else {
+            errorMessage = "请先选择账户和分类"
+            showErrorAlert = true
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            return
+        }
 
-        guard let amountDouble = Double(amountString), amountDouble > 0 else { return }
-
-        let minorAmount = Int64(round(amountDouble * 100))
+        guard let minorAmount = MoneyValue.minorUnits(from: amountString, allowsNegative: false) else {
+            errorMessage = "请输入有效的金额"
+            showErrorAlert = true
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            return
+        }
 
         // Fetch actual Account model from SwiftData
         let descriptor = FetchDescriptor<Account>(predicate: #Predicate { $0.id == accountID })
-        guard let account = try? modelContext.fetch(descriptor).first else { return }
+        guard let account = try? modelContext.fetch(descriptor).first else {
+            errorMessage = "找不到所选账户，请重试"
+            showErrorAlert = true
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return
+        }
 
         // Resolve active ledger
         let ledger = ledgerManager.resolveActiveLedger(in: modelContext)
@@ -366,6 +393,7 @@ struct QuickEntrySheet: View {
 
         do {
             try TransactionWriter.save(draft: draft, in: modelContext)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
             // Success feedback
             withAnimation(.spring(response: 0.3)) {
                 showSaveSuccess = true
@@ -376,8 +404,10 @@ struct QuickEntrySheet: View {
                 QuickEntryRouter.shared.dismiss()
             }
         } catch {
-            // Silently log; could add error alert in future
             print("[QuickEntry] Save failed: \(error)")
+            errorMessage = "保存失败：\(error.localizedDescription)"
+            showErrorAlert = true
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
         }
     }
 }

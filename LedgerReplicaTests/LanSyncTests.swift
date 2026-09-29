@@ -247,6 +247,37 @@ final class LanSyncTests: XCTestCase {
         return (ledger, account)
     }
 
+    func testChangeJournalHandlerThreadSafety() {
+        let iterations = 100
+        let group = DispatchGroup()
+        for _ in 0..<iterations {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                ChangeJournal.addLocalHandler { _ in }
+                group.leave()
+            }
+        }
+        for _ in 0..<iterations {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let envelope = ChangeEnvelope(
+                    eventID: UUID(),
+                    deviceID: UUID(),
+                    logicalClock: 1,
+                    createdAt: .now,
+                    entityType: .entry,
+                    entityID: UUID(),
+                    op: .upsert,
+                    payload: Data()
+                )
+                ChangeJournal.notifyLocalHandlers(envelope)
+                group.leave()
+            }
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 5), .success)
+        XCTAssertGreaterThanOrEqual(ChangeJournal.localHandlers.count, iterations)
+    }
+
     private func expenseDraft(ledger: Ledger, account: Account, amount: Int64, note: String = "") -> TransactionDraft {
         TransactionDraft(
             kind: .expense,

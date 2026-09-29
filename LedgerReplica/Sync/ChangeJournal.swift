@@ -2,7 +2,37 @@ import Foundation
 import SwiftData
 
 enum ChangeJournal {
-    static var localHandlers: [(ChangeEnvelope) -> Void] = []
+    private static let handlersLock = NSLock()
+    private static var _localHandlers: [(ChangeEnvelope) -> Void] = []
+
+    static var localHandlers: [(ChangeEnvelope) -> Void] {
+        get {
+            handlersLock.lock()
+            defer { handlersLock.unlock() }
+            return _localHandlers
+        }
+        set {
+            handlersLock.lock()
+            defer { handlersLock.unlock() }
+            _localHandlers = newValue
+        }
+    }
+
+    static func addLocalHandler(_ handler: @escaping (ChangeEnvelope) -> Void) {
+        handlersLock.lock()
+        defer { handlersLock.unlock() }
+        _localHandlers.append(handler)
+    }
+
+    static func notifyLocalHandlers(_ envelope: ChangeEnvelope) {
+        let handlers: [(ChangeEnvelope) -> Void]
+        handlersLock.lock()
+        handlers = _localHandlers
+        handlersLock.unlock()
+        for handler in handlers {
+            handler(envelope)
+        }
+    }
 
     @discardableResult
     static func recordEntry(_ entry: LedgerEntry, op: SyncOp, in context: ModelContext, deviceID: UUID = LocalDeviceIdentity.id) throws -> ChangeEnvelope {
@@ -226,7 +256,7 @@ enum ChangeJournal {
             payload: payload
         )
         context.insert(ChangeEvent(envelope: envelope, originRaw: "local"))
-        for handler in localHandlers { handler(envelope) }
+        notifyLocalHandlers(envelope)
         return envelope
     }
 

@@ -228,7 +228,7 @@ final class SyncEngine {
     private func registerLocalBroadcast() {
         guard !didRegisterHandler else { return }
         didRegisterHandler = true
-        ChangeJournal.localHandlers.append { [weak self] envelope in
+        ChangeJournal.addLocalHandler { [weak self] envelope in
             Task { @MainActor in
                 self?.broadcast(envelope)
             }

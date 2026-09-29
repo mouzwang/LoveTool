@@ -33,6 +33,11 @@ struct AccountsView: View {
         let totalLiabilitiesMinor = -includedBalances.filter { $0 < 0 }.reduce(0, +)
         let totalMinor = totalAssetsMinor - totalLiabilitiesMinor
 
+        let payableAccounts = accountsByGroup[.payable] ?? []
+        let totalBorrowedMinor = abs(payableAccounts.reduce(0) { $0 + ($1.currentBalanceMinor ?? $1.openingBalanceMinor) })
+        let receivableAccounts = accountsByGroup[.receivable] ?? []
+        let totalLentMinor = abs(receivableAccounts.reduce(0) { $0 + ($1.currentBalanceMinor ?? $1.openingBalanceMinor) })
+
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -91,8 +96,18 @@ struct AccountsView: View {
                     )
 
                     HStack(spacing: 12) {
-                        BorrowCard(title: "总借入", symbol: "arrow.down", tint: AppTheme.expense)
-                        BorrowCard(title: "总借出", symbol: "arrow.up", tint: AppTheme.income)
+                        BorrowCard(
+                            title: "总借入",
+                            amountMinor: totalBorrowedMinor,
+                            symbol: "arrow.down",
+                            tint: AppTheme.expense
+                        )
+                        BorrowCard(
+                            title: "总借出",
+                            amountMinor: totalLentMinor,
+                            symbol: "arrow.up",
+                            tint: AppTheme.income
+                        )
                     }
 
                     if currentAccounts.isEmpty {
@@ -252,6 +267,7 @@ private struct AccountGroupSection: View {
 
 private struct BorrowCard: View {
     let title: String
+    let amountMinor: Int64
     let symbol: String
     let tint: Color
 
@@ -264,12 +280,18 @@ private struct BorrowCard: View {
                 .background(tint, in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 13)).foregroundStyle(.secondary)
-                Text("¥0.00").font(.system(size: 15, weight: .bold))
+                Text(MoneyValue.formatted(amountMinor))
+                    .font(.system(size: 15, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .accessibilityIdentifier(title == "总借入" ? "assets_total_borrow_in_amount" : "assets_total_borrow_out_amount")
             }
             Spacer(minLength: 0)
         }
         .padding(12)
         .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(title == "总借入" ? "assets_total_borrow_in_card" : "assets_total_borrow_out_card")
     }
 }
 

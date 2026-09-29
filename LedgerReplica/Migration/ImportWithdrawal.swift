@@ -80,7 +80,7 @@ enum ImportWithdrawal {
             } catch { context.rollback(); throw error }
         }.value
         for id in result.1 { AccountGroupStore.set(nil, for: id) }
-        for event in result.0 { for handler in ChangeJournal.localHandlers { handler(event) } }
+        for event in result.0 { ChangeJournal.notifyLocalHandlers(event) }
         await GlobalSearchEngine.shared.invalidate()
     }
 

@@ -74,7 +74,7 @@ struct AILLMClient {
         var content = ""
         var reasoningContent = ""
         var toolCalls: [AIToolCall] = []
-        var isInsideThinkTag = false
+        var thinkParser = ThinkTagStreamParser()
         let decoder = JSONDecoder()
 
         for try await line in bytes.lines {
@@ -92,55 +92,18 @@ struct AILLMClient {
                 await onDelta(.thinking(reasoning))
             }
 
-            // 2. Content (which may also contain <think> tags)
+            // 2. Content (which may also contain <think> tags, buffered across chunk boundaries)
             if let text = delta.content, !text.isEmpty {
-                if text.contains("<think>") {
-                    isInsideThinkTag = true
-                    let parts = text.components(separatedBy: "<think>")
-                    if let before = parts.first, !before.isEmpty {
-                        content += before
-                        await onDelta(.content(before))
+                let parsedDeltas = thinkParser.process(chunk: text)
+                for parsed in parsedDeltas {
+                    switch parsed {
+                    case .content(let piece):
+                        content += piece
+                        await onDelta(.content(piece))
+                    case .thinking(let piece):
+                        reasoningContent += piece
+                        await onDelta(.thinking(piece))
                     }
-                    if parts.count > 1, let after = parts.last, !after.isEmpty {
-                        if after.contains("</think>") {
-                            isInsideThinkTag = false
-                            let subParts = after.components(separatedBy: "</think>")
-                            let thinkPart = subParts.first ?? ""
-                            let restPart = subParts.last ?? ""
-                            if !thinkPart.isEmpty {
-                                reasoningContent += thinkPart
-                                await onDelta(.thinking(thinkPart))
-                            }
-                            if !restPart.isEmpty {
-                                content += restPart
-                                await onDelta(.content(restPart))
-                            }
-                        } else {
-                            reasoningContent += after
-                            await onDelta(.thinking(after))
-                        }
-                    }
-                } else if isInsideThinkTag {
-                    if text.contains("</think>") {
-                        isInsideThinkTag = false
-                        let parts = text.components(separatedBy: "</think>")
-                        let thinkPart = parts.first ?? ""
-                        let restPart = parts.last ?? ""
-                        if !thinkPart.isEmpty {
-                            reasoningContent += thinkPart
-                            await onDelta(.thinking(thinkPart))
-                        }
-                        if !restPart.isEmpty {
-                            content += restPart
-                            await onDelta(.content(restPart))
-                        }
-                    } else {
-                        reasoningContent += text
-                        await onDelta(.thinking(text))
-                    }
-                } else {
-                    content += text
-                    await onDelta(.content(text))
                 }
             }
 
@@ -148,6 +111,18 @@ struct AILLMClient {
                 for piece in deltas {
                     merge(toolDelta: piece, into: &toolCalls)
                 }
+            }
+        }
+
+        let endDeltas = thinkParser.finish()
+        for parsed in endDeltas {
+            switch parsed {
+            case .content(let piece):
+                content += piece
+                await onDelta(.content(piece))
+            case .thinking(let piece):
+                reasoningContent += piece
+                await onDelta(.thinking(piece))
             }
         }
 
@@ -266,5 +241,95 @@ private struct AILLMToolCallDelta: Decodable {
     struct AILLMFunctionDelta: Decodable {
         let name: String?
         let arguments: String?
+    }
+}
+
+struct ThinkTagStreamParser {
+    enum Delta: Equatable {
+        case content(String)
+        case thinking(String)
+    }
+
+    private(set) var isInsideThinkTag = false
+    private var buffer = ""
+
+    mutating func process(chunk: String) -> [Delta] {
+        buffer += chunk
+        var deltas: [Delta] = []
+
+        while !buffer.isEmpty {
+            if !isInsideThinkTag {
+                if let range = buffer.range(of: "<think>") {
+                    let before = String(buffer[..<range.lowerBound])
+                    if !before.isEmpty {
+                        deltas.append(.content(before))
+                    }
+                    isInsideThinkTag = true
+                    buffer = String(buffer[range.upperBound...])
+                } else {
+                    let tag = "<think>"
+                    var matchedSuffixLength = 0
+                    for length in stride(from: min(tag.count - 1, buffer.count), through: 1, by: -1) {
+                        let suffix = buffer.suffix(length)
+                        if tag.hasPrefix(suffix) {
+                            matchedSuffixLength = length
+                            break
+                        }
+                    }
+                    if matchedSuffixLength > 0 {
+                        let beforeLength = buffer.count - matchedSuffixLength
+                        if beforeLength > 0 {
+                            let before = String(buffer.prefix(beforeLength))
+                            deltas.append(.content(before))
+                            buffer = String(buffer.suffix(matchedSuffixLength))
+                        }
+                        break
+                    } else {
+                        deltas.append(.content(buffer))
+                        buffer = ""
+                    }
+                }
+            } else {
+                if let range = buffer.range(of: "</think>") {
+                    let before = String(buffer[..<range.lowerBound])
+                    if !before.isEmpty {
+                        deltas.append(.thinking(before))
+                    }
+                    isInsideThinkTag = false
+                    buffer = String(buffer[range.upperBound...])
+                } else {
+                    let closeTag = "</think>"
+                    var matchedSuffixLength = 0
+                    for length in stride(from: min(closeTag.count - 1, buffer.count), through: 1, by: -1) {
+                        let suffix = buffer.suffix(length)
+                        if closeTag.hasPrefix(suffix) {
+                            matchedSuffixLength = length
+                            break
+                        }
+                    }
+                    if matchedSuffixLength > 0 {
+                        let beforeLength = buffer.count - matchedSuffixLength
+                        if beforeLength > 0 {
+                            let before = String(buffer.prefix(beforeLength))
+                            deltas.append(.thinking(before))
+                            buffer = String(buffer.suffix(matchedSuffixLength))
+                        }
+                        break
+                    } else {
+                        deltas.append(.thinking(buffer))
+                        buffer = ""
+                    }
+                }
+            }
+        }
+
+        return deltas
+    }
+
+    mutating func finish() -> [Delta] {
+        guard !buffer.isEmpty else { return [] }
+        let remaining = buffer
+        buffer = ""
+        return isInsideThinkTag ? [.thinking(remaining)] : [.content(remaining)]
     }
 }

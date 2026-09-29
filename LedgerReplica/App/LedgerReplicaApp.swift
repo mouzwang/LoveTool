@@ -87,6 +87,9 @@ struct LedgerReplicaApp: App {
                     Task.detached(priority: .utility) {
                         await GlobalSearchEngine.shared.buildIndexIfNeeded(container: modelContainer)
                     }
+                    if ProcessInfo.processInfo.arguments.contains("-ui-testing-quick-entry") {
+                        quickEntryRouter.trigger()
+                    }
                 }
                 .environment(quickEntryRouter)
                 .onChange(of: scenePhase) { _, phase in

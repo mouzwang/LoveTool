@@ -266,4 +266,63 @@ final class QuickEntryUITests: XCTestCase {
         importScreenshot.lifetime = .keepAlways
         add(importScreenshot)
     }
+
+    func testQuickEntrySheetZeroAmountRecord() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-reset"]
+        app.launch()
+        createTestAccount(in: app)
+
+        app.terminate()
+        app.launchArguments = ["-ui-testing-quick-entry"]
+        app.launch()
+
+        let amountText = app.staticTexts["quick_entry_amount_text"]
+        XCTAssertTrue(amountText.waitForExistence(timeout: 5))
+        XCTAssertEqual(amountText.label, "0")
+
+        let sheetScreenshot = XCTAttachment(screenshot: app.screenshot())
+        sheetScreenshot.name = "QuickEntrySheet-initial-zero"
+        sheetScreenshot.lifetime = .keepAlways
+        add(sheetScreenshot)
+
+        let noteField = app.textFields["quick_entry_note_field"]
+        if noteField.waitForExistence(timeout: 3) {
+            noteField.tap()
+            noteField.typeText("零元打卡")
+        }
+
+        let confirmButton = app.buttons["quick_entry_confirm_button"]
+        XCTAssertTrue(confirmButton.waitForExistence(timeout: 5))
+        confirmButton.tap()
+
+        let successOverlay = app.descendants(matching: .any).matching(identifier: "quick_entry_save_success").firstMatch
+        XCTAssertTrue(successOverlay.waitForExistence(timeout: 5))
+
+        let successScreenshot = XCTAttachment(screenshot: app.screenshot())
+        successScreenshot.name = "QuickEntrySheet-save-success"
+        successScreenshot.lifetime = .keepAlways
+        add(successScreenshot)
+
+        // Wait for sheet auto-dismiss
+        sleep(2)
+
+        // Switch to Ledger tab and check record
+        let ledgerTab = app.buttons["明细"]
+        if ledgerTab.waitForExistence(timeout: 5) {
+            ledgerTab.tap()
+        }
+
+        let transactionRow = app.descendants(matching: .any)
+            .matching(identifier: "transaction-row")
+            .matching(NSPredicate(format: "label CONTAINS %@", "零元打卡"))
+            .firstMatch
+        XCTAssertTrue(transactionRow.waitForExistence(timeout: 10))
+        XCTAssertTrue(transactionRow.label.contains("¥0.00"))
+
+        let ledgerScreenshot = XCTAttachment(screenshot: app.screenshot())
+        ledgerScreenshot.name = "QuickEntrySheet-ledger-verified-zero"
+        ledgerScreenshot.lifetime = .keepAlways
+        add(ledgerScreenshot)
+    }
 }

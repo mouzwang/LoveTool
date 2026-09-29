@@ -238,13 +238,47 @@ final class AIAssistantSession {
         }
     }
 
-    private func trimmedAPIHistory() -> [AIAssistantMessage] {
-        guard apiMessages.count > maxHistoryMessages else { return apiMessages }
-        let system = apiMessages.first { $0.role == "system" }
-        let recent = apiMessages.suffix(maxHistoryMessages - 1)
+    func trimmedAPIHistory() -> [AIAssistantMessage] {
+        Self.trimHistory(apiMessages, maxMessages: maxHistoryMessages)
+    }
+
+    static func trimHistory(_ messages: [AIAssistantMessage], maxMessages: Int) -> [AIAssistantMessage] {
+        guard messages.count > maxMessages else { return messages }
+        let system = messages.first { $0.role == "system" }
+        let nonSystem = messages.filter { $0.role != "system" }
+
+        let maxNonSystem = max(1, maxMessages - (system != nil ? 1 : 0))
+        guard nonSystem.count > maxNonSystem else {
+            var result: [AIAssistantMessage] = []
+            if let system { result.append(system) }
+            result.append(contentsOf: nonSystem)
+            return result
+        }
+
+        // Locate all user message indices
+        let userIndices = nonSystem.indices.filter { nonSystem[$0].role == "user" }
+
+        // Find the earliest user index such that nonSystem[userIndex...] fits within maxNonSystem
+        var chosenStartIndex: Int?
+        for idx in userIndices {
+            if (nonSystem.count - idx) <= maxNonSystem {
+                chosenStartIndex = idx
+                break
+            }
+        }
+
+        // Fallback: If no single turn fits or no user message found, take latest user boundary or suffix
+        let startIndex = chosenStartIndex ?? userIndices.last ?? (nonSystem.count - maxNonSystem)
+        var sliced = Array(nonSystem[startIndex...])
+
+        // Safeguard: Drop any leading tool messages (orphaned tool results)
+        while let first = sliced.first, first.role == "tool" {
+            sliced.removeFirst()
+        }
+
         var result: [AIAssistantMessage] = []
         if let system { result.append(system) }
-        result.append(contentsOf: recent)
+        result.append(contentsOf: sliced)
         return result
     }
 

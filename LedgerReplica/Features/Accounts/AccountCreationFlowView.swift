@@ -8,13 +8,9 @@ struct AccountCreationFlowView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            AccountTypePickerView { option in
-                if option.needsBankSelection {
-                    path.append(.bankSelection(option))
-                } else {
-                    path.append(.accountForm(option, nil))
-                }
-            }
+            AccountTypePickerView(navigationValueProvider: { option in
+                option.needsBankSelection ? .bankSelection(option) : .accountForm(option, nil)
+            })
             .navigationDestination(for: AccountCreationRoute.self) { route in
                 switch route {
                 case .bankSelection(let option):
@@ -202,40 +198,69 @@ struct BankSelectionView: View {
 
 struct AccountTypePickerView: View {
     var selectedTypeName: String? = nil
-    let onSelect: (AccountTypeOption) -> Void
+    var navigationValueProvider: ((AccountTypeOption) -> AccountCreationRoute)? = nil
+    var onSelect: ((AccountTypeOption) -> Void)? = nil
+    @State private var searchText = ""
+
+    private var filteredOptions: [AccountTypeOption] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty { return AccountTypeOption.all }
+        return AccountTypeOption.all.filter {
+            $0.name.localizedCaseInsensitiveContains(query) ||
+            $0.group.title.localizedCaseInsensitiveContains(query)
+        }
+    }
 
     var body: some View {
         List {
             ForEach(AccountGroup.allCases) { group in
-                Section(group.title) {
-                    ForEach(AccountTypeOption.all.filter { $0.group == group }) { option in
-                        Button {
-                            onSelect(option)
-                        } label: {
-                            HStack(spacing: 14) {
-                                AccountIconView(systemSymbol: option.systemSymbol, colorHex: option.colorHex, brandAssetName: option.brandAssetName, size: 38)
-                                Text(option.name)
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                if let selectedTypeName, selectedTypeName == option.name {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 14, weight: .bold))
-                                        .foregroundStyle(AppTheme.blue)
+                let optionsInGroup = filteredOptions.filter { $0.group == group }
+                if !optionsInGroup.isEmpty {
+                    Section(group.title) {
+                        ForEach(optionsInGroup) { option in
+                            if let navValue = navigationValueProvider?(option) {
+                                NavigationLink(value: navValue) {
+                                    rowLabel(for: option)
                                 }
-                                if option.needsBankSelection {
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(.tertiary)
+                                .accessibilityIdentifier("account_type_option_\(option.id)")
+                            } else {
+                                Button {
+                                    onSelect?(option)
+                                } label: {
+                                    rowLabel(for: option)
                                 }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("account_type_option_\(option.id)")
                             }
                         }
                     }
                 }
             }
         }
+        .searchable(text: $searchText, prompt: "搜索账户类型")
         .navigationTitle("选择类型")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder
+    private func rowLabel(for option: AccountTypeOption) -> some View {
+        HStack(spacing: 14) {
+            AccountIconView(systemSymbol: option.systemSymbol, colorHex: option.colorHex, brandAssetName: option.brandAssetName, size: 38)
+            Text(option.name)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.primary)
+            Spacer()
+            if let selectedTypeName, selectedTypeName == option.name {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AppTheme.blue)
+            }
+            if option.needsBankSelection {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
     }
 }
 
@@ -251,14 +276,14 @@ struct AccountTypeSelectionSheet: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            AccountTypePickerView(selectedTypeName: selectedTypeName) { option in
+            AccountTypePickerView(selectedTypeName: selectedTypeName, onSelect: { option in
                 if option.needsBankSelection {
                     path.append(.bankSelection(option))
                 } else {
                     onSelect(option, nil)
                     dismiss()
                 }
-            }
+            })
             .navigationDestination(for: AccountTypeSelectionRoute.self) { route in
                 switch route {
                 case .bankSelection(let option):

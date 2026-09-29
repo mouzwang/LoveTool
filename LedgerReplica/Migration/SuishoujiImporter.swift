@@ -155,7 +155,7 @@ enum SuishoujiImporter {
             try write(preview, ledgerID: ledgerID, container: container)
         }.value
         for (id, group) in result.groups { AccountGroupStore.set(group, for: id) }
-        for envelope in result.envelopes { for handler in ChangeJournal.localHandlers { handler(envelope) } }
+        for envelope in result.envelopes { ChangeJournal.notifyLocalHandlers(envelope) }
         return result.count
     }
     /// A separate context with autosave disabled makes cancellation and failures all-or-nothing.
