@@ -30,8 +30,10 @@ enum RecurringNotificationScheduler {
         let content = UNMutableNotificationContent()
         content.title = "周期记账提醒"
         let sign = rule.kind == .expense ? "-" : "+"
-        let amountText = "\(sign)\(Decimal(rule.amountMinor) / 100) 元"
-        content.body = "【\(rule.name)】\(amountText) 已按计划记入（\(rule.accountName)）"
+        let amountText = "\(sign)\(MoneyValue.formatted(rule.amountMinor, currencyCode: rule.currencyCode))"
+        content.body = rule.isAutoCommit
+            ? "【\(rule.name)】\(amountText)，打开 App 后按计划入账（\(rule.accountName)）"
+            : "【\(rule.name)】\(amountText) 待确认，请打开 App 的周期记账核对入账（\(rule.accountName)）"
         content.sound = .default
         content.userInfo = ["ruleID": rule.id.uuidString]
 
@@ -233,78 +235,163 @@ final class RecurringRuleEngine {
         return nextCandidate
     }
 
+    static func amountMinor(from text: String) -> Int64? {
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "。", with: ".")
+            .replacingOccurrences(of: "．", with: ".")
+        guard normalized.range(of: #"^[0-9]+(?:\.[0-9]+)?$"#, options: .regularExpression) != nil,
+              let minor = MoneyValue.minorUnits(from: normalized, allowsNegative: false), minor > 0 else { return nil }
+        return minor
+    }
+
+    struct PendingOccurrence: Identifiable {
+        let rule: RecurringRule
+        let dueDate: Date
+        let remainingCount: Int
+        var id: String { occurrenceIdentifier(rule: rule, dueDate: dueDate) }
+    }
+
+    // Present the oldest occurrence first. Advancing the cursor cannot hide earlier bills.
+    static func pendingOccurrences(rules: [RecurringRule], now: Date = .now) -> [PendingOccurrence] {
+        rules.filter { $0.isEnabled && !$0.isAutoCommit }.compactMap { rule in
+            let dates = calculateDueDates(rule: rule, to: now)
+            guard let first = dates.first else { return nil }
+            return PendingOccurrence(rule: rule, dueDate: first, remainingCount: dates.count)
+        }.sorted { $0.dueDate < $1.dueDate }
+    }
+
+    static func occurrenceIdentifier(rule: RecurringRule, dueDate: Date) -> String {
+        "recurring:\(rule.id.uuidString):\(Int64(dueDate.timeIntervalSince1970))"
+    }
+
+    @MainActor
+    @discardableResult
+    static func confirm(_ occurrence: PendingOccurrence, in context: ModelContext, now: Date = .now) throws -> LedgerEntry {
+        let rule = occurrence.rule
+        guard rule.isEnabled, !rule.isAutoCommit,
+              calculateDueDates(rule: rule, to: now).first == occurrence.dueDate else {
+            throw RecurringExecutionError.noLongerPending
+        }
+        return try commit(rule: rule, dueDate: occurrence.dueDate, in: context)
+    }
+
+    @MainActor
+    private static func commit(rule: RecurringRule, dueDate: Date, in context: ModelContext) throws -> LedgerEntry {
+        let accounts = try context.fetch(FetchDescriptor<Account>())
+        // Names are a legacy fallback within the rule's ledger only. A missing UUID
+        // must never silently charge another account with the same name.
+        func resolve(id: UUID?, name: String?) -> Account? {
+            if let id { return accounts.first { $0.id == id } }
+            guard let name else { return nil }
+            let matches = accounts.filter { $0.name == name && (rule.ledger == nil || $0.ledger?.id == rule.ledger?.id) }
+            return matches.count == 1 ? matches.first : nil
+        }
+        guard let source = resolve(id: rule.accountID, name: rule.accountName),
+              !source.isArchived, let ledger = source.ledger, !ledger.isArchived else {
+            throw RecurringExecutionError.unavailableAccount
+        }
+        if let ruleLedger = rule.ledger, ledger.id != ruleLedger.id {
+            throw RecurringExecutionError.unavailableAccount
+        }
+        let destination = resolve(id: rule.destinationAccountID, name: rule.destinationAccountName)
+        if rule.kind == .transfer {
+            guard let destination, !destination.isArchived, destination.ledger?.isArchived == false else {
+                throw RecurringExecutionError.unavailableAccount
+            }
+        }
+        let identifier = occurrenceIdentifier(rule: rule, dueDate: dueDate)
+        let entries = try context.fetch(FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.sourceIdentifier == identifier }))
+        let previousCursor = rule.lastExecutedAt
+        let previousUpdatedAt = rule.updatedAt
+        rule.lastExecutedAt = dueDate
+        rule.updatedAt = .now
+        do {
+            if let existing = entries.first {
+                try context.save()
+                return existing
+            }
+            // Preserve compatibility with occurrences created before stable IDs existed.
+            let legacy = try context.fetch(FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.occurredAt == dueDate }))
+            if let existing = legacy.first(where: {
+                $0.sourceIdentifier == nil && $0.note == rule.formattedEntryNote()
+                    && $0.amountMinor == rule.amountMinor && $0.kind == rule.kind
+                    && $0.postings.contains { $0.accountIdentifier == source.id }
+            }) {
+                existing.sourceIdentifier = identifier
+                try context.save()
+                return existing
+            }
+            // Rule cursor, entry, postings and change event are persisted together.
+            let entry = LedgerEntry(sourceIdentifier: identifier, kind: rule.kind, amountMinor: rule.amountMinor, ledger: ledger)
+            context.insert(entry)
+            return try TransactionWriter.save(draft: TransactionDraft(
+                kind: rule.kind, amountMinor: rule.amountMinor,
+                categoryName: rule.categoryName, categorySourceIdentifier: rule.categorySourceIdentifier,
+                note: rule.formattedEntryNote(), occurredAt: dueDate,
+                sourceAccount: source, destinationAccount: rule.kind == .transfer ? destination : nil,
+                ledger: ledger
+            ), editing: entry, in: context)
+        } catch {
+            context.rollback()
+            rule.lastExecutedAt = previousCursor
+            rule.updatedAt = previousUpdatedAt
+            throw error
+        }
+    }
+
+    @MainActor
+    static func repairLegacyManualCursors(rules: [RecurringRule], in context: ModelContext, defaults: UserDefaults = .standard) throws {
+        for rule in rules where !rule.isAutoCommit {
+            let key = "icost.recurring-manual-cursor.v1.\(rule.id.uuidString)"
+            guard !defaults.bool(forKey: key) else { continue }
+            if let cursor = rule.lastExecutedAt {
+                let idPrefix = "recurring:\(rule.id.uuidString):"
+                let entries = try context.fetch(FetchDescriptor<LedgerEntry>())
+                let actualDates = entries.filter { entry in
+                    guard entry.occurredAt <= cursor else { return false }
+                    if entry.sourceIdentifier?.hasPrefix(idPrefix) == true { return true }
+                    return entry.sourceIdentifier == nil && entry.kind == rule.kind
+                        && entry.amountMinor == rule.amountMinor && entry.note == rule.formattedEntryNote()
+                        && entry.postings.contains { posting in
+                            if let id = rule.accountID { return posting.accountIdentifier == id }
+                            return posting.account?.name == rule.accountName && posting.account?.ledger?.id == rule.ledger?.id
+                        }
+                }.map(\.occurredAt)
+                // Old versions advanced manual cursors without writing an entry.
+                // Restore missing occurrences as pending; never automatically charge them.
+                rule.lastExecutedAt = actualDates.max()
+                do { try context.save() }
+                catch { context.rollback(); rule.lastExecutedAt = cursor; throw error }
+            }
+            defaults.set(true, forKey: key)
+        }
+    }
+
+    @MainActor
     @discardableResult
     static func catchUp(in context: ModelContext, now: Date = .now) throws -> Int {
-        let descriptor = FetchDescriptor<RecurringRule>()
-        let rules = (try? context.fetch(descriptor)) ?? []
-        let activeRules = rules.filter { $0.isEnabled }
-
-        guard !activeRules.isEmpty else { return 0 }
-
-        let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
-        var totalCreated = 0
-
-        for rule in activeRules {
-            let dueDates = calculateDueDates(rule: rule, to: now)
-            guard !dueDates.isEmpty else { continue }
-
-            guard let sourceAccount = accounts.first(where: {
-                if let id = rule.accountID, $0.id == id { return true }
-                return $0.name == rule.accountName
-            }) else {
-                continue
-            }
-
-            var destAccount: Account? = nil
-            if rule.kind == .transfer, let destName = rule.destinationAccountName {
-                destAccount = accounts.first(where: {
-                    if let id = rule.destinationAccountID, $0.id == id { return true }
-                    return $0.name == destName
-                })
-            }
-
-            for dueDate in dueDates {
-                let note = rule.formattedEntryNote()
-                let calendar = Calendar.current
-                let startOfDay = calendar.startOfDay(for: dueDate)
-                let endOfDay = calendar.date(byAdding: .day, value: 1, to: startOfDay) ?? dueDate
-                let targetAmount = rule.amountMinor
-
-                let checkDesc = FetchDescriptor<LedgerEntry>(
-                    predicate: #Predicate<LedgerEntry> { entry in
-                        entry.amountMinor == targetAmount &&
-                        entry.occurredAt >= startOfDay &&
-                        entry.occurredAt < endOfDay
-                    }
-                )
-                let existingEntries = (try? context.fetch(checkDesc)) ?? []
-                let alreadyExists = existingEntries.contains { $0.note == note }
-
-                if !alreadyExists && rule.isAutoCommit {
-                    let draft = TransactionDraft(
-                        kind: rule.kind,
-                        amountMinor: rule.amountMinor,
-                        categoryName: rule.categoryName,
-                        categorySourceIdentifier: rule.categorySourceIdentifier,
-                        note: note,
-                        occurredAt: dueDate,
-                        sourceAccount: sourceAccount,
-                        destinationAccount: destAccount,
-                        ledger: rule.ledger ?? sourceAccount.ledger
-                    )
-                    try TransactionWriter.save(draft: draft, in: context)
-                    totalCreated += 1
-                }
-
-                rule.lastExecutedAt = dueDate
-                rule.updatedAt = .now
+        let rules = try context.fetch(FetchDescriptor<RecurringRule>())
+        try repairLegacyManualCursors(rules: rules, in: context)
+        var created = 0
+        for rule in rules where rule.isEnabled && rule.isAutoCommit {
+            for date in calculateDueDates(rule: rule, to: now) {
+                let id = occurrenceIdentifier(rule: rule, dueDate: date)
+                let existed = try context.fetch(FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.sourceIdentifier == id })).first != nil
+                _ = try commit(rule: rule, dueDate: date, in: context)
+                if !existed { created += 1 }
             }
         }
+        return created
+    }
+}
 
-        if totalCreated > 0 {
-            try? context.save()
+enum RecurringExecutionError: LocalizedError {
+    case noLongerPending
+    case unavailableAccount
+    var errorDescription: String? {
+        switch self {
+        case .noLongerPending: "这笔周期账目已处理或规则已更改，请刷新后重试"
+        case .unavailableAccount: "周期规则的账户或账本不可用，请先编辑规则选择有效账户"
         }
-
-        return totalCreated
     }
 }

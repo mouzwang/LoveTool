@@ -76,6 +76,7 @@ enum TransactionMetadataStore {
     private static var refundIndexGeneration: UInt64 = 0
 
     static func load(for entry: LedgerEntry) -> TransactionMetadata {
+        if let pending = TransactionMetadataJournal.metadata(for: entry) { return pending }
         if let stored = load(for: entry.id) { return stored }
         var imported = TransactionMetadata()
         imported.tags = importedTagNames(from: entry.tagSourceIdentifiersJSON)
@@ -83,6 +84,10 @@ enum TransactionMetadataStore {
     }
 
     static func load(for entryID: UUID) -> TransactionMetadata? {
+        TransactionMetadataJournal.committedMetadata(for: entryID) ?? loadStored(for: entryID)
+    }
+
+    static func loadStored(for entryID: UUID) -> TransactionMetadata? {
         let url = try? metadataURL(for: entryID)
         if let url, FileManager.default.fileExists(atPath: url.path) {
             return try? read(TransactionMetadata.self, from: url)
@@ -92,7 +97,7 @@ enum TransactionMetadataStore {
 
     @discardableResult
     static func save(_ metadata: TransactionMetadata, for entryID: UUID) throws -> TransactionMetadata {
-        let previous = load(for: entryID)
+        let previous = loadStored(for: entryID)
         var normalized = metadata
         let stagedPaths = metadata.imagePaths.filter { $0.hasPrefix("Temporary/") }
         var copiedPaths: [String] = []
@@ -119,7 +124,13 @@ enum TransactionMetadataStore {
     }
 
     static func delete(for entryID: UUID) throws {
-        let removed = load(for: entryID)
+        let removed = loadStored(for: entryID)
+        let legacyURL = try baseDirectory().appendingPathComponent(legacyMetadataFileName)
+        if FileManager.default.fileExists(atPath: legacyURL.path) {
+            var legacy = try read([String: TransactionMetadata].self, from: legacyURL)
+            legacy.removeValue(forKey: entryID.uuidString)
+            try write(legacy, to: legacyURL)
+        }
         let metadataURL = try metadataURL(for: entryID)
         if FileManager.default.fileExists(atPath: metadataURL.path) {
             try FileManager.default.removeItem(at: metadataURL)
@@ -160,16 +171,19 @@ enum TransactionMetadataStore {
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    private static func buildRefundIndex() -> [UUID: Int64] {
+    private static func buildRefundIndex(pendingRecords: [TransactionMetadataJournal.Record]) -> [UUID: Int64] {
         var map: [UUID: Int64] = [:]
-        guard let recordsDirectory = try? baseDirectory().appendingPathComponent(recordsDirectoryName, isDirectory: true),
-              let urls = try? FileManager.default.contentsOfDirectory(at: recordsDirectory, includingPropertiesForKeys: nil) else {
-            return [:]
-        }
+        let recordsDirectory = try? baseDirectory().appendingPathComponent(recordsDirectoryName, isDirectory: true)
+        let urls = recordsDirectory.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? []
         for url in urls where url.pathExtension.lowercased() == "json" {
             guard let metadata = try? read(TransactionMetadata.self, from: url),
                   let relatedID = metadata.relatedEntryID else { continue }
             map[relatedID, default: 0] += max(0, metadata.relatedAmountMinor ?? 0)
+        }
+        for record in pendingRecords {
+            // Pending metadata supersedes the last materialized record for the same entry.
+            if let previous = loadStored(for: record.entryID) { applyRefundMetadata(previous, multiplier: -1, to: &map) }
+            applyRefundMetadata(record.metadata, multiplier: 1, to: &map)
         }
         return map
     }
@@ -181,7 +195,8 @@ enum TransactionMetadataStore {
         refundIndexLock.unlock()
         if isReady && !force { return }
 
-        let map = await Task.detached(priority: .utility) { buildRefundIndex() }.value
+        let pendingRecords = TransactionMetadataJournal.committedRecords()
+        let map = await Task.detached(priority: .utility) { buildRefundIndex(pendingRecords: pendingRecords) }.value
         refundIndexLock.lock()
         let shouldCommit = generation == refundIndexGeneration
         if shouldCommit { refundIndex = map }
@@ -200,7 +215,7 @@ enum TransactionMetadataStore {
         return value
     }
 
-    private static func updateRefundIndex(previous: TransactionMetadata?, current: TransactionMetadata?) {
+    static func updateRefundIndex(previous: TransactionMetadata?, current: TransactionMetadata?) {
         refundIndexLock.lock()
         refundIndexGeneration &+= 1
         if var index = refundIndex {
@@ -213,8 +228,9 @@ enum TransactionMetadataStore {
         }
         refundIndexLock.unlock()
 
+        let pendingRecords = TransactionMetadataJournal.committedRecords()
         refundIndexBuildLock.lock()
-        let map = buildRefundIndex()
+        let map = buildRefundIndex(pendingRecords: pendingRecords)
         refundIndexLock.lock()
         refundIndexGeneration &+= 1
         refundIndex = map
@@ -288,7 +304,7 @@ enum TransactionMetadataStore {
         return identifiers.compactMap { tagMap[$0] }
     }
 
-    private static func persistImage(at relativePath: String, for entryID: UUID) throws -> String {
+    static func persistImage(at relativePath: String, for entryID: UUID) throws -> String {
         guard relativePath.hasPrefix("Temporary/") else { return relativePath }
         let source = try url(for: relativePath)
         let finalPath = "Attachments/\(entryID.uuidString)/\(source.lastPathComponent)"
@@ -911,9 +927,10 @@ struct TransactionEditorContent: View {
                     ledger: chosenLedger
                 ),
                 editing: entry,
+                metadata: metadata,
                 in: modelContext
             )
-            metadata = try TransactionMetadataStore.save(metadata, for: savedEntry.id)
+            metadata = TransactionMetadataStore.load(for: savedEntry)
             catalog.refresh(from: modelContext)
             closeEditor()
         } catch {
@@ -2278,12 +2295,19 @@ struct TransactionDraft {
 }
 
 enum TransactionWriter {
+    private static let writeLock = NSRecursiveLock()
+
     @discardableResult
     static func save(
         draft: TransactionDraft,
         editing entry: LedgerEntry? = nil,
-        in context: ModelContext
+        metadata: TransactionMetadata? = nil,
+        in context: ModelContext,
+        persist: (ModelContext) throws -> Void = { try $0.save() }
     ) throws -> LedgerEntry {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        if let entry { try TransactionMetadataJournal.recover(entryID: entry.id, in: context) }
         guard let sourceLedger = draft.sourceAccount.ledger else {
             throw TransactionWriteError.missingAccountLedger
         }
@@ -2305,11 +2329,17 @@ enum TransactionWriter {
             throw TransactionWriteError.unexpectedDestinationAccount
         }
 
-        let target = entry ?? LedgerEntry(
-            kind: draft.kind,
-            amountMinor: draft.amountMinor,
-            ledger: sourceLedger
-        )
+        let entryID = entry?.id ?? UUID()
+        let writeTimestamp = Date.now
+        // Constructing a model with a managed relationship can insert it implicitly.
+        // Prepare attachments before even constructing the new LedgerEntry.
+        let intent = try metadata.map {
+            try TransactionMetadataJournal.prepare(entryID: entryID, expectedUpdatedAt: writeTimestamp, metadata: $0)
+        }
+        let target = entry ?? LedgerEntry(id: entryID, kind: draft.kind, amountMinor: draft.amountMinor, ledger: sourceLedger)
+        let previousSnapshot = entry.map { ChangeJournal.snapshot(for: $0) }
+        let previousLedger = target.ledger
+        let originalPostings = target.postings
         if entry == nil { context.insert(target) }
 
         let previousPostings = target.status == .confirmed ? target.postings : []
@@ -2350,7 +2380,7 @@ enum TransactionWriter {
         }
         target.note = draft.note
         target.occurredAt = draft.occurredAt
-        target.updatedAt = .now
+        target.updatedAt = writeTimestamp
         target.ledger = sourceLedger
 
         switch draft.kind {
@@ -2379,25 +2409,69 @@ enum TransactionWriter {
             account.currentBalanceMinor = (startingBalances[id] ?? account.openingBalanceMinor) + balanceDeltas[id, default: 0]
         }
 
-        try ChangeJournal.recordEntry(target, op: .upsert, in: context)
-        try context.save()
+        // Write the durable intent (including copied attachments) before saving the database.
+        // updatedAt is the commit marker used to distinguish a committed edit after a crash.
+        let envelope: ChangeEnvelope
+        do {
+            envelope = try ChangeJournal.recordEntry(target, op: .upsert, in: context, notify: false)
+            try persist(context)
+        } catch {
+            // Detach newly inserted inverse relationships before rollback so observed
+            // wrappers cannot reinsert invalidated Posting objects on the next save.
+            for posting in target.postings where !originalPostings.contains(where: { $0.id == posting.id }) {
+                posting.account = nil
+                posting.entry = nil
+            }
+            if entry == nil { target.ledger = nil }
+            context.rollback()
+            // SwiftData's observed model wrappers can retain changed scalar values
+            // after rollback. Restore the values visible to the current UI as well.
+            for (id, account) in affectedAccounts { account.currentBalanceMinor = startingBalances[id] }
+            if let previousSnapshot {
+                restore(target, from: previousSnapshot, ledger: previousLedger, postings: originalPostings)
+                for posting in originalPostings {
+                    posting.entry = target
+                    if let id = posting.accountIdentifier { posting.account = affectedAccounts[id] }
+                }
+            }
+            if let intent { try? TransactionMetadataJournal.discard(intent) }
+            throw error
+        }
+        if let intent { TransactionMetadataJournal.finishCommitted(intent) }
+        ChangeJournal.notifyLocalHandlers(envelope)
         Task { await GlobalSearchEngine.shared.invalidate() }
         return target
     }
 
-    static func delete(_ entry: LedgerEntry, in context: ModelContext) throws {
-        if entry.status == .confirmed {
-            for posting in entry.postings {
-                guard let account = posting.account else { continue }
-                let currentBalance = account.currentBalanceMinor ?? LedgerMath.balanceMinor(for: account)
-                account.currentBalanceMinor = currentBalance - posting.amountMinor
-            }
+    static func delete(_ entry: LedgerEntry, in context: ModelContext, persist: (ModelContext) throws -> Void = { try $0.save() }) throws {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        try TransactionMetadataJournal.recover(entryID: entry.id, in: context)
+        let intent = try TransactionMetadataJournal.prepare(entryID: entry.id, expectedUpdatedAt: nil, metadata: nil)
+        let balances = entry.postings.compactMap { posting -> (Account, Int64)? in
+            guard let account = posting.account else { return nil }
+            return (account, account.currentBalanceMinor ?? LedgerMath.balanceMinor(for: account))
         }
-        let entryID = entry.id
-        try ChangeJournal.recordEntry(entry, op: .delete, in: context)
-        context.delete(entry)
-        try context.save()
-        try? TransactionMetadataStore.delete(for: entryID)
+        let envelope: ChangeEnvelope
+        do {
+            if entry.status == .confirmed {
+                for posting in entry.postings {
+                    guard let account = posting.account else { continue }
+                    let currentBalance = account.currentBalanceMinor ?? LedgerMath.balanceMinor(for: account)
+                    account.currentBalanceMinor = currentBalance - posting.amountMinor
+                }
+            }
+            envelope = try ChangeJournal.recordEntry(entry, op: .delete, in: context, notify: false)
+            context.delete(entry)
+            try persist(context)
+        } catch {
+            context.rollback()
+            for (account, balance) in balances { account.currentBalanceMinor = balance }
+            try? TransactionMetadataJournal.discard(intent)
+            throw error
+        }
+        TransactionMetadataJournal.finishCommitted(intent)
+        ChangeJournal.notifyLocalHandlers(envelope)
         Task { await GlobalSearchEngine.shared.invalidate() }
     }
 
@@ -2408,6 +2482,9 @@ enum TransactionWriter {
         note: String,
         in context: ModelContext
     ) throws -> LedgerEntry {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        try TransactionMetadataJournal.recover(entryID: entry.id, in: context)
         guard entry.kind == .expense else { throw TransactionWriteError.refundNotAllowed }
         guard amountMinor > 0 else { throw TransactionWriteError.invalidRefundAmount }
         let remaining = max(0, entry.amountMinor - TransactionMetadataStore.refundedMinor(for: entry.id))
@@ -2416,6 +2493,9 @@ enum TransactionWriter {
             ?? entry.postings.first?.account
         guard let sourceAccount else { throw TransactionWriteError.refundMissingAccount }
 
+        var refundMetadata = TransactionMetadata()
+        refundMetadata.relatedEntryID = entry.id
+        refundMetadata.relatedAmountMinor = amountMinor
         let refund = try save(
             draft: TransactionDraft(
                 kind: .refund,
@@ -2428,30 +2508,63 @@ enum TransactionWriter {
                 destinationAccount: nil,
                 ledger: entry.ledger
             ),
+            metadata: refundMetadata,
             in: context
         )
-        var refundMetadata = TransactionMetadata()
-        refundMetadata.relatedEntryID = entry.id
-        refundMetadata.relatedAmountMinor = amountMinor
-        _ = try TransactionMetadataStore.save(refundMetadata, for: refund.id)
         return refund
     }
 
-    static func hide(_ entry: LedgerEntry, in context: ModelContext) throws {
-        if entry.status == .confirmed {
-            for posting in entry.postings {
-                guard let account = posting.account else { continue }
-                let currentBalance = account.currentBalanceMinor ?? LedgerMath.balanceMinor(for: account)
-                account.currentBalanceMinor = currentBalance - posting.amountMinor
+    static func hide(_ entry: LedgerEntry, in context: ModelContext, persist: (ModelContext) throws -> Void = { try $0.save() }) throws {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        try TransactionMetadataJournal.recover(entryID: entry.id, in: context)
+        let snapshot = ChangeJournal.snapshot(for: entry)
+        let ledger = entry.ledger
+        let postings = entry.postings
+        let balances = postings.compactMap { posting -> (Account, Int64)? in
+            guard let account = posting.account else { return nil }
+            return (account, account.currentBalanceMinor ?? LedgerMath.balanceMinor(for: account))
+        }
+        do {
+            if entry.status == .confirmed {
+                for posting in postings {
+                    guard let account = posting.account else { continue }
+                    let currentBalance = account.currentBalanceMinor ?? LedgerMath.balanceMinor(for: account)
+                    account.currentBalanceMinor = currentBalance - posting.amountMinor
+                }
             }
+            for posting in postings { posting.entryStatusRaw = EntryStatus.voided.rawValue }
+            entry.status = .voided
+            entry.updatedAt = .now
+            let envelope = try ChangeJournal.recordEntry(entry, op: .upsert, in: context, notify: false)
+            try persist(context)
+            ChangeJournal.notifyLocalHandlers(envelope)
+        } catch {
+            context.rollback()
+            for (account, balance) in balances { account.currentBalanceMinor = balance }
+            restore(entry, from: snapshot, ledger: ledger, postings: postings)
+            for posting in postings { posting.entryStatusRaw = snapshot.statusRaw }
+            throw error
         }
-        for posting in entry.postings {
-            posting.entryStatusRaw = EntryStatus.voided.rawValue
-        }
-        entry.status = .voided
-        entry.updatedAt = .now
-        try ChangeJournal.recordEntry(entry, op: .upsert, in: context)
-        try context.save()
+    }
+
+    private static func restore(_ entry: LedgerEntry, from snapshot: EntrySnapshot, ledger: Ledger?, postings: [Posting]) {
+        entry.kindRaw = snapshot.kindRaw
+        entry.statusRaw = snapshot.statusRaw
+        entry.sourceStatus = snapshot.sourceStatus
+        entry.sourceType = snapshot.sourceType
+        entry.categorySourceIdentifier = snapshot.categorySourceIdentifier
+        entry.amountMinor = snapshot.amountMinor
+        entry.originalAmountMinor = snapshot.originalAmountMinor
+        entry.discountMinor = snapshot.discountMinor
+        entry.currencyCode = snapshot.currencyCode
+        entry.categoryName = snapshot.categoryName
+        entry.accountDisplayText = snapshot.accountDisplayText
+        entry.note = snapshot.note
+        entry.occurredAt = snapshot.occurredAt
+        entry.updatedAt = snapshot.updatedAt
+        entry.ledger = ledger
+        entry.postings = postings
     }
 
     private static func insertPosting(

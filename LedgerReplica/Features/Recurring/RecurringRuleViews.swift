@@ -7,11 +7,48 @@ struct RecurringRuleListView: View {
     @Query(sort: [SortDescriptor(\RecurringRule.createdAt, order: .reverse)])
     private var rules: [RecurringRule]
 
-    @State private var editingRule: RecurringRule? = nil
-    @State private var showsEditor = false
+    private struct EditorTarget: Identifiable {
+        let id = UUID()
+        let rule: RecurringRule?
+    }
+    @State private var editorTarget: EditorTarget?
+    @State private var pendingConfirmation: RecurringRuleEngine.PendingOccurrence?
+    @State private var errorMessage: String?
+    @State private var now = Date.now
+
+    private var pending: [RecurringRuleEngine.PendingOccurrence] {
+        RecurringRuleEngine.pendingOccurrences(rules: rules, now: now)
+    }
 
     var body: some View {
         List {
+            if !pending.isEmpty {
+                Section("待确认入账") {
+                    ForEach(pending) { occurrence in
+                        Button {
+                            pendingConfirmation = occurrence
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(occurrence.rule.name).font(.headline)
+                                    Spacer()
+                                    Text(MoneyValue.formatted(occurrence.rule.amountMinor, currencyCode: occurrence.rule.currencyCode))
+                                        .foregroundStyle(occurrence.rule.kind == .expense ? AppTheme.expense : AppTheme.income)
+                                }
+                                Text(occurrence.dueDate.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.subheadline).foregroundStyle(AppTheme.secondaryText)
+                                Text("\(occurrence.rule.accountName) · \(occurrence.rule.categoryName)")
+                                    .font(.caption).foregroundStyle(AppTheme.secondaryText)
+                                Text(occurrence.remainingCount > 1 ? "共 \(occurrence.remainingCount) 笔待确认，先处理最早一笔" : "核对后确认入账")
+                                    .font(.caption).foregroundStyle(AppTheme.blue)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("recurring_pending_\(occurrence.rule.name)")
+                    }
+                }
+            }
             if rules.isEmpty {
                 Section {
                     VStack(spacing: 12) {
@@ -32,31 +69,31 @@ struct RecurringRuleListView: View {
                     .listRowBackground(Color.clear)
                 }
             } else {
-                ForEach(rules) { rule in
-                    RecurringRuleRowView(rule: rule) {
-                        editingRule = rule
-                        showsEditor = true
-                    } onToggle: { enabled in
-                        rule.isEnabled = enabled
-                        rule.updatedAt = .now
-                        if enabled {
-                            RecurringNotificationScheduler.scheduleNotification(for: rule)
-                            try? RecurringRuleEngine.catchUp(in: modelContext)
-                        } else {
-                            RecurringNotificationScheduler.removeNotification(for: rule)
+                Section("周期规则") {
+                    ForEach(rules) { rule in
+                        RecurringRuleRowView(rule: rule) {
+                            editorTarget = EditorTarget(rule: rule)
+                        } onToggle: { enabled in
+                            rule.isEnabled = enabled
+                            rule.updatedAt = .now
+                            if enabled {
+                                RecurringNotificationScheduler.scheduleNotification(for: rule)
+                                try? RecurringRuleEngine.catchUp(in: modelContext)
+                            } else {
+                                RecurringNotificationScheduler.removeNotification(for: rule)
+                            }
+                            try? modelContext.save()
                         }
-                        try? modelContext.save()
                     }
+                    .onDelete(perform: deleteRules)
                 }
-                .onDelete(perform: deleteRules)
             }
         }
         .navigationTitle("周期记账")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    editingRule = nil
-                    showsEditor = true
+                    editorTarget = EditorTarget(rule: nil)
                 } label: {
                     Image(systemName: "plus")
                         .fontWeight(.semibold)
@@ -65,14 +102,39 @@ struct RecurringRuleListView: View {
                 .accessibilityIdentifier("recurring_add_button")
             }
         }
-        .sheet(isPresented: $showsEditor) {
-            RecurringRuleEditorView(rule: editingRule)
+        .sheet(item: $editorTarget, onDismiss: {
+            do { try RecurringRuleEngine.catchUp(in: modelContext) }
+            catch { errorMessage = error.localizedDescription }
+            now = .now
+        }) { target in
+            RecurringRuleEditorView(rule: target.rule)
         }
+        .alert("确认周期账目", isPresented: Binding(
+            get: { pendingConfirmation != nil },
+            set: { if !$0 { pendingConfirmation = nil } }
+        ), presenting: pendingConfirmation) { occurrence in
+            Button("取消", role: .cancel) { pendingConfirmation = nil }
+            Button("确认入账") {
+                do {
+                    _ = try RecurringRuleEngine.confirm(occurrence, in: modelContext)
+                    catalog.refresh(from: modelContext)
+                } catch { errorMessage = error.localizedDescription }
+                pendingConfirmation = nil
+                now = .now
+            }
+        } message: { occurrence in
+            Text("\(occurrence.rule.name)\n\(MoneyValue.formatted(occurrence.rule.amountMinor, currencyCode: occurrence.rule.currencyCode)) · \(occurrence.rule.accountName) · \(occurrence.rule.categoryName)\n\(occurrence.dueDate.formatted(date: .abbreviated, time: .shortened))\n\(occurrence.rule.note)")
+        }
+        .alert("无法入账", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+            Button("好", role: .cancel) { errorMessage = nil }
+        } message: { Text(errorMessage ?? "") }
         .onAppear {
             if !catalog.isReady {
                 catalog.refresh(from: modelContext)
             }
-            try? RecurringRuleEngine.catchUp(in: modelContext)
+            do { try RecurringRuleEngine.catchUp(in: modelContext) }
+            catch { errorMessage = error.localizedDescription }
+            now = .now
         }
     }
 
@@ -100,68 +162,32 @@ struct RecurringRuleRowView: View {
     }
 
     var body: some View {
-        Button(action: onEdit) {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(amountColor.opacity(0.12))
-                        .frame(width: 42, height: 42)
+        HStack(spacing: 12) {
+            Button(action: onEdit) {
+                HStack(spacing: 12) {
                     Image(systemName: rule.kind == .expense ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
-                        .font(.system(size: 20))
-                        .foregroundStyle(amountColor)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(rule.name)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.primary)
-
-                        if !rule.isEnabled {
-                            Text("已停用")
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.gray.opacity(0.15))
-                                .foregroundStyle(AppTheme.secondaryText)
-                                .clipShape(Capsule())
-                        }
+                        .font(.system(size: 24)).foregroundStyle(amountColor)
+                        .frame(width: 42, height: 42)
+                        .background(amountColor.opacity(0.12), in: Circle())
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(rule.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary)
+                        Text("\(rule.categoryName) · \(rule.accountName)")
+                            .font(.caption).foregroundStyle(AppTheme.secondaryText)
+                        Text(rule.isEnabled ? (rule.isAutoCommit ? "自动入账" : "确认后入账") : "已停用")
+                            .font(.caption2).foregroundStyle(AppTheme.secondaryText)
+                        Text(rule.frequencyDescription).font(.caption2).foregroundStyle(AppTheme.blue)
                     }
-
-                    HStack(spacing: 6) {
-                        Text(rule.categoryName)
-                        Text("·")
-                        Text(rule.accountName)
-                    }
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.secondaryText)
-
-                    Text(rule.frequencyDescription)
-                        .font(.caption2)
-                        .foregroundStyle(AppTheme.blue)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(AppTheme.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                    Spacer(minLength: 4)
+                    Text("\(signPrefix)\(MoneyValue.formatted(rule.amountMinor, currencyCode: rule.currencyCode))")
+                        .font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(amountColor)
                 }
-
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: 6) {
-                    Text("\(signPrefix)¥\(Decimal(rule.amountMinor) / 100)")
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
-                        .foregroundStyle(amountColor)
-
-                    Toggle("", isOn: Binding(
-                        get: { rule.isEnabled },
-                        set: { onToggle($0) }
-                    ))
-                    .labelsHidden()
-                    .controlSize(.small)
-                }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("recurring_rule_\(rule.name)")
+            Toggle("启用\(rule.name)", isOn: Binding(get: { rule.isEnabled }, set: { onToggle($0) }))
+                .labelsHidden().controlSize(.small)
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -190,6 +216,8 @@ struct RecurringRuleEditorView: View {
     @State private var notificationEnabled: Bool = true
 
     @State private var errorMessage: String? = nil
+    private enum InputField: Hashable { case name, amount, note }
+    @FocusState private var focusedField: InputField?
 
     init(rule: RecurringRule?) {
         self.existingRule = rule
@@ -200,6 +228,8 @@ struct RecurringRuleEditorView: View {
             Form {
                 Section("基础要素") {
                     TextField("规则名称（如：房租、宽带）", text: $name)
+                        .accessibilityIdentifier("recurring_name_field")
+                        .focused($focusedField, equals: .name)
 
                     Picker("收支类型", selection: $kind) {
                         Text("支出").tag(EntryKind.expense)
@@ -207,13 +237,15 @@ struct RecurringRuleEditorView: View {
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: kind) { _, newKind in
-                        setDefaultCategory(for: newKind)
+                        validateCategorySelection(for: newKind)
                     }
 
                     HStack {
                         Text("金额")
                         Spacer()
                         TextField("0.00", text: $amountText)
+                            .accessibilityIdentifier("recurring_amount_field")
+                            .focused($focusedField, equals: .amount)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
                             .font(.system(size: 18, weight: .semibold, design: .rounded))
@@ -221,14 +253,19 @@ struct RecurringRuleEditorView: View {
 
                     // Account Picker
                     let accounts = catalog.selectableAccounts(including: [selectedAccountID])
-                    Picker("扣款账户", selection: $selectedAccountName) {
+                    Picker("扣款账户", selection: $selectedAccountID) {
                         ForEach(accounts) { account in
-                            Text("\(account.name)（\(account.typeName)）").tag(account.name)
+                            let ledgerName = catalog.ledgers.first { $0.id == account.ledgerID }?.name ?? ""
+                            Text("\(account.name) · \(ledgerName)").tag(Optional(account.id))
                         }
+                    }
+                    .onChange(of: selectedAccountID) { _, id in
+                        selectedAccountName = catalog.accounts.first { $0.id == id }?.name ?? ""
+                        validateCategorySelection(for: kind)
                     }
 
                     // Category Picker
-                    let roots = catalog.roots(kind: kind, ledgerID: nil)
+                    let roots = catalog.roots(kind: kind, ledgerID: catalog.accounts.first { $0.id == selectedAccountID }?.ledgerID)
                     Picker("记账分类", selection: $selectedCategoryName) {
                         ForEach(roots) { root in
                             let children = catalog.children(of: root)
@@ -242,7 +279,9 @@ struct RecurringRuleEditorView: View {
                         }
                     }
 
+                    .accessibilityIdentifier("recurring_category_picker")
                     TextField("备注（选填）", text: $note)
+                        .focused($focusedField, equals: .note)
                 }
 
                 Section("周期与时间") {
@@ -277,11 +316,13 @@ struct RecurringRuleEditorView: View {
 
                 Section("执行偏好") {
                     Toggle("自动入账", isOn: $isAutoCommit)
-                    Text("开启后，到达指定时间由系统自动写入本地流水数据库。")
+                        .accessibilityIdentifier("recurring_auto_commit")
+                    Text(isAutoCommit ? "开启后，打开 App 时自动补记到期账目。" : "关闭后，到期账目保留在待确认列表，核对后逐笔入账。")
                         .font(.caption)
                         .foregroundStyle(AppTheme.secondaryText)
 
                     Toggle("系统通知提醒", isOn: $notificationEnabled)
+                        .accessibilityIdentifier("recurring_notification")
                     Text("到达预定时间通过本地日历通知弹出系统横幅（无需联网）。")
                         .font(.caption)
                         .foregroundStyle(AppTheme.secondaryText)
@@ -295,9 +336,15 @@ struct RecurringRuleEditorView: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(existingRule == nil ? "新建周期规则" : "编辑周期规则")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { focusedField = nil }
+                        .accessibilityIdentifier("recurring_keyboard_done")
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
@@ -344,8 +391,15 @@ struct RecurringRuleEditorView: View {
         }
     }
 
+    private func validateCategorySelection(for kind: EntryKind) {
+        let ledgerID = catalog.accounts.first { $0.id == selectedAccountID }?.ledgerID
+        if catalog.matchingCategory(kind: kind, ledgerID: ledgerID, sourceIdentifier: nil, name: selectedCategoryName) == nil {
+            setDefaultCategory(for: kind)
+        }
+    }
+
     private func setDefaultCategory(for kind: EntryKind) {
-        let roots = catalog.roots(kind: kind, ledgerID: nil)
+        let roots = catalog.roots(kind: kind, ledgerID: catalog.accounts.first { $0.id == selectedAccountID }?.ledgerID)
         if let first = roots.first {
             let children = catalog.children(of: first)
             selectedCategoryName = children.first?.name ?? first.name
@@ -360,11 +414,10 @@ struct RecurringRuleEditorView: View {
             return
         }
 
-        guard let amount = Double(amountText), amount > 0 else {
+        guard let minor = RecurringRuleEngine.amountMinor(from: amountText) else {
             errorMessage = "请输入有效的金额"
             return
         }
-        let minor = Int64(round(amount * 100))
 
         guard !selectedAccountName.isEmpty else {
             errorMessage = "请选择扣款账户"
@@ -377,8 +430,12 @@ struct RecurringRuleEditorView: View {
         }
 
         let accounts = catalog.selectableAccounts(including: [selectedAccountID])
-        let account = accounts.first(where: { $0.name == selectedAccountName })
+        let account = accounts.first(where: { $0.id == selectedAccountID })
         let accID = account?.id ?? selectedAccountID
+        guard let accID, let liveAccount = try? modelContext.fetch(FetchDescriptor<Account>(predicate: #Predicate { $0.id == accID })).first else {
+            errorMessage = "请选择有效账户"
+            return
+        }
 
         let cal = Calendar.current
         let hour = cal.component(.hour, from: executionTime)
@@ -401,10 +458,11 @@ struct RecurringRuleEditorView: View {
                 rule.name = trimmedName
                 rule.kind = kind
                 rule.amountMinor = minor
+                rule.currencyCode = liveAccount.currencyCode
                 rule.accountName = selectedAccountName
                 rule.accountID = accID
                 rule.categoryName = selectedCategoryName
-                rule.categorySourceIdentifier = selectedCategorySourceID
+                rule.categorySourceIdentifier = catalog.matchingCategory(kind: kind, ledgerID: liveAccount.ledger?.id, sourceIdentifier: nil, name: selectedCategoryName)?.sourceIdentifier
                 rule.note = note
                 rule.frequency = frequency
                 rule.frequencyValue = freqValue
@@ -414,14 +472,16 @@ struct RecurringRuleEditorView: View {
                 rule.isAutoCommit = isAutoCommit
                 rule.notificationEnabled = notificationEnabled
                 rule.updatedAt = .now
+                rule.ledger = liveAccount.ledger
                 RecurringNotificationScheduler.scheduleNotification(for: rule)
             } else {
                 let newRule = RecurringRule(
                     name: trimmedName,
                     kind: kind,
                     amountMinor: minor,
+                    currencyCode: liveAccount.currencyCode,
                     categoryName: selectedCategoryName,
-                    categorySourceIdentifier: selectedCategorySourceID,
+                    categorySourceIdentifier: catalog.matchingCategory(kind: kind, ledgerID: liveAccount.ledger?.id, sourceIdentifier: nil, name: selectedCategoryName)?.sourceIdentifier,
                     accountName: selectedAccountName,
                     accountID: accID,
                     note: note,
@@ -432,15 +492,17 @@ struct RecurringRuleEditorView: View {
                     startDate: startDate,
                     isAutoCommit: isAutoCommit,
                     isEnabled: true,
-                    notificationEnabled: notificationEnabled
+                    notificationEnabled: notificationEnabled,
+                    ledger: liveAccount.ledger
                 )
                 modelContext.insert(newRule)
                 RecurringNotificationScheduler.scheduleNotification(for: newRule)
             }
 
-            try? modelContext.save()
-            try? RecurringRuleEngine.catchUp(in: modelContext)
-            dismiss()
+            do {
+                try modelContext.save()
+                dismiss()
+            } catch { errorMessage = "保存失败：\(error.localizedDescription)" }
         }
     }
 }

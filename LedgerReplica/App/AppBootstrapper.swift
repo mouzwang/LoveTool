@@ -416,12 +416,10 @@ enum PersistentStoreIntegrityRepair {
     private static let repairKey = "icost.sqlite-integrity.v3"
     private static let swiftDataRepairKey = "icost.transaction-integrity.v2"
 
-    static func runIfNeeded(defaults: UserDefaults = .standard) throws {
-        guard !defaults.bool(forKey: repairKey),
-              let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return
-        }
-        let storeURL = applicationSupport.appendingPathComponent("default.store")
+    static func runIfNeeded(defaults: UserDefaults = .standard, storeURL suppliedURL: URL? = nil) throws {
+        guard !defaults.bool(forKey: repairKey) else { return }
+        let storeURL = suppliedURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("default.store")
         guard FileManager.default.fileExists(atPath: storeURL.path) else { return }
 
         var database: OpaquePointer?
@@ -431,6 +429,12 @@ enum PersistentStoreIntegrityRepair {
         }
         defer { sqlite3_close(database) }
         sqlite3_busy_timeout(database, 10_000)
+        // Older schemas must be migrated by SwiftData first. Their integrity repair
+        // continues through AppBootstrapper's managed-context repair path.
+        guard try supportsRepair(in: database) else { return }
+        // SQLite's backup API includes committed WAL pages; copying just default.store
+        // would produce an incomplete recovery snapshot while WAL is present.
+        try createBackup(of: database, storeURL: storeURL)
 
         do {
             try execute("BEGIN IMMEDIATE", in: database)
@@ -492,6 +496,49 @@ enum PersistentStoreIntegrityRepair {
 
         defaults.set(true, forKey: repairKey)
         defaults.set(true, forKey: swiftDataRepairKey)
+    }
+
+    private static func supportsRepair(in database: OpaquePointer) throws -> Bool {
+        let required: [String: Set<String>] = [
+            "ZACCOUNT": ["Z_PK", "ZID", "ZNAME", "ZOPENINGBALANCEMINOR", "ZCURRENTBALANCEMINOR", "Z_OPT"],
+            "ZLEDGERENTRY": ["Z_PK", "ZID", "ZSOURCEIDENTIFIER", "ZSOURCESTATUS", "ZSTATUSRAW", "ZKINDRAW", "ZCATEGORYNAME", "ZOCCURREDAT", "ZACCOUNTDISPLAYTEXT", "Z_OPT"],
+            "ZPOSTING": ["ZACCOUNT", "ZENTRY", "ZACCOUNTIDENTIFIER", "ZENTRYIDENTIFIER", "ZENTRYSTATUSRAW", "ZENTRYKINDRAW", "ZENTRYCATEGORYNAME", "ZOCCURREDAT", "ZAMOUNTMINOR", "Z_OPT"]
+        ]
+        for (table, columns) in required {
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, "PRAGMA table_info(\(table))", -1, &statement, nil) == SQLITE_OK else {
+                throw PersistentStoreRepairError.statementFailed("无法检查数据库版本")
+            }
+            defer { sqlite3_finalize(statement) }
+            var actual = Set<String>()
+            var result = sqlite3_step(statement)
+            while result == SQLITE_ROW {
+                if let name = sqlite3_column_text(statement, 1) { actual.insert(String(cString: name)) }
+                result = sqlite3_step(statement)
+            }
+            guard result == SQLITE_DONE else { throw PersistentStoreRepairError.statementFailed("无法检查数据库字段") }
+            if !columns.isSubset(of: actual) { return false }
+        }
+        return true
+    }
+
+    private static func createBackup(of source: OpaquePointer, storeURL: URL) throws {
+        let directory = storeURL.deletingLastPathComponent().appendingPathComponent("IntegrityBackups", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("before-integrity-v3-\(UUID().uuidString).sqlite")
+        var destination: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &destination, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
+              let destination else { throw PersistentStoreRepairError.openFailed }
+        defer { sqlite3_close(destination) }
+        guard let backup = sqlite3_backup_init(destination, "main", source, "main") else {
+            throw PersistentStoreRepairError.statementFailed("无法创建修复前备份")
+        }
+        let result = sqlite3_backup_step(backup, -1)
+        let finish = sqlite3_backup_finish(backup)
+        guard result == SQLITE_DONE, finish == SQLITE_OK else {
+            try? FileManager.default.removeItem(at: url)
+            throw PersistentStoreRepairError.statementFailed("修复前备份未完成，已停止修复")
+        }
     }
 
     private static func execute(_ sql: String, in database: OpaquePointer) throws {

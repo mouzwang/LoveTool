@@ -35,7 +35,7 @@ enum ChangeJournal {
     }
 
     @discardableResult
-    static func recordEntry(_ entry: LedgerEntry, op: SyncOp, in context: ModelContext, deviceID: UUID = LocalDeviceIdentity.id) throws -> ChangeEnvelope {
+    static func recordEntry(_ entry: LedgerEntry, op: SyncOp, in context: ModelContext, deviceID: UUID = LocalDeviceIdentity.id, notify: Bool = true) throws -> ChangeEnvelope {
         let payload: Data
         if op == .delete {
             payload = Data()
@@ -48,7 +48,8 @@ enum ChangeJournal {
             op: op,
             payload: payload,
             in: context,
-            deviceID: deviceID
+            deviceID: deviceID,
+            notify: notify
         )
     }
 
@@ -242,7 +243,8 @@ enum ChangeJournal {
         op: SyncOp,
         payload: Data,
         in context: ModelContext,
-        deviceID: UUID
+        deviceID: UUID,
+        notify: Bool = true
     ) throws -> ChangeEnvelope {
         let clock = try nextClock(in: context, deviceID: deviceID)
         let envelope = ChangeEnvelope(
@@ -256,7 +258,7 @@ enum ChangeJournal {
             payload: payload
         )
         context.insert(ChangeEvent(envelope: envelope, originRaw: "local"))
-        notifyLocalHandlers(envelope)
+        if notify { notifyLocalHandlers(envelope) }
         return envelope
     }
 

@@ -11,6 +11,7 @@ struct RootView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @Environment(TransactionCatalog.self) private var catalog
+    @State private var recurringRouter = RecurringNotificationRouter.shared
     @State private var selectedTab: RootTab = .ledger
     @State private var showsAccountCreation = false
     @State private var showsAIAssistant = false
@@ -22,6 +23,7 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var router = quickEntryRouter
+        @Bindable var recurring = recurringRouter
         ZStack(alignment: .bottom) {
             RootTabContent(
                 selectedTab: selectedTab,
@@ -74,17 +76,24 @@ struct RootView: View {
         }) {
             QuickEntrySheet()
         }
+        .sheet(isPresented: $recurring.showsRules) {
+            NavigationStack {
+                RecurringRuleListView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("完成") { recurring.showsRules = false }
+                        }
+                    }
+            }
+        }
         .environment(rowSwipeController)
         .onChange(of: selectedTab) { _, _ in
             rowSwipeController.closeAll()
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
-                let container = modelContext.container
-                Task.detached(priority: .utility) {
-                    let context = ModelContext(container)
-                    context.autosaveEnabled = false
-                    try? RecurringRuleEngine.catchUp(in: context)
+                Task { @MainActor in
+                    try? RecurringRuleEngine.catchUp(in: modelContext)
                 }
             }
         }

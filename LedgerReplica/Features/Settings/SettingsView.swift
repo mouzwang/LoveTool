@@ -69,6 +69,7 @@ struct SettingsView: View {
                 NavigationLink("周期记账") {
                     RecurringRuleListView()
                 }
+                .accessibilityIdentifier("settings_recurring")
                 NavigationLink {
                     QuickEntrySettingsView()
                 } label: {

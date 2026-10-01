@@ -54,8 +54,10 @@
 		336C29CB37C3ADAE7EB28409 /* icon_113.png in Resources */ = {isa = PBXBuildFile; fileRef = D2CFB2B2E86D62FED3AC51EE /* icon_113.png */; };
 		34E84F0282C137C2AB54404A /* icon_127.png in Resources */ = {isa = PBXBuildFile; fileRef = A2D4E09622E7A9C0B3678897 /* icon_127.png */; };
 		35E22E2A6F83D03F146170B8 /* icon_86.png in Resources */ = {isa = PBXBuildFile; fileRef = 25EDCB708FCDE31AAB8D463D /* icon_86.png */; };
+		374F8F6CA67A20B98086214B /* RecurringNotificationRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D140D2ACFF5C9605FFF58C23 /* RecurringNotificationRouter.swift */; };
 		3811B371CA8122171DC9773A /* icon_41.png in Resources */ = {isa = PBXBuildFile; fileRef = F808AC9B9DADB6E242054319 /* icon_41.png */; };
 		39144CBB09BC94E8A3B1714A /* icon_120.png in Resources */ = {isa = PBXBuildFile; fileRef = EA24D0D58D5700F1BC344BFC /* icon_120.png */; };
+		3A7E86371C7C53179705D016 /* TransactionMetadataJournalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C511B95415D62F956A7BF2C1 /* TransactionMetadataJournalTests.swift */; };
 		3EDAF2B4D40EDB8C4EAA7E1C /* game_6.png in Resources */ = {isa = PBXBuildFile; fileRef = 8B52DB6306ACFE0B06F61E0E /* game_6.png */; };
 		3F70C2C13918691C5B2D4640 /* icon_19.png in Resources */ = {isa = PBXBuildFile; fileRef = 14173E7FA8D253C13E71009D /* icon_19.png */; };
 		3F976E50ECBBD3BCCF76E139 /* ImportWithdrawal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63BEAF854AB4F568B9F53330 /* ImportWithdrawal.swift */; };
@@ -82,6 +84,7 @@
 		56189873DF20778F77C4FEA8 /* MultiLedgerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 162B7410C5DB0CDF48960977 /* MultiLedgerTests.swift */; };
 		59035ED5DAFF572D6F40B31B /* health_15.png in Resources */ = {isa = PBXBuildFile; fileRef = BADE93ADC33052057ECEC9DA /* health_15.png */; };
 		593749748C1CFEBFB3565797 /* icon_134.png in Resources */ = {isa = PBXBuildFile; fileRef = B2DC5E7B1A930C1D66424A80 /* icon_134.png */; };
+		59E5A2B9CDB5131FDC683B20 /* RecurringRuleUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B20630AED0380A84784383E /* RecurringRuleUITests.swift */; };
 		5A0F950852D9689687446FC5 /* BonjourSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CA2C3A2006A311E856FECA4 /* BonjourSync.swift */; };
 		5BAD9C4A3B13EAB98026D56D /* shop_2.png in Resources */ = {isa = PBXBuildFile; fileRef = E8581E40C01C2300807C9F72 /* shop_2.png */; };
 		5CD0E1B41C3C4F0B087D1C08 /* 兼职.png in Resources */ = {isa = PBXBuildFile; fileRef = 4B85CD5FEA4109F4424FA0DD /* 兼职.png */; };
@@ -187,6 +190,7 @@
 		D184123DEA580D9FB4F97629 /* icon_115.png in Resources */ = {isa = PBXBuildFile; fileRef = F43E481FFCBC6A840D182FA6 /* icon_115.png */; };
 		D3A8789F06BCAEEC22BE9F92 /* LedgerEnums.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0131D9078900490CC4716E9F /* LedgerEnums.swift */; };
 		D4B351C15188D89AE23F97B2 /* 捐赠.png in Resources */ = {isa = PBXBuildFile; fileRef = 2D2C4AE05A2C737236D3DD6F /* 捐赠.png */; };
+		D4DF4E797FC2680FDE293EF1 /* PersistentStoreRepairTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0EA378F7368BE6CCB59170F /* PersistentStoreRepairTests.swift */; };
 		D5661F9703C3185C13F6D45A /* QuickExpenseIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D291A9BF30A13AF5670B244 /* QuickExpenseIntent.swift */; };
 		D69CAE2CCA8C4E6A130825D5 /* icon_91.png in Resources */ = {isa = PBXBuildFile; fileRef = D688BE518AA0AEA6D5C75919 /* icon_91.png */; };
 		D6F2530BC3A9D96D4E0DE450 /* beauty_33.png in Resources */ = {isa = PBXBuildFile; fileRef = F9C8E098A818761D4E09E923 /* beauty_33.png */; };
@@ -207,6 +211,7 @@
 		E349EF5F7B3CE52D6762E7F4 /* AIAssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDD707AEB80E05CCDDD9DD07 /* AIAssistantView.swift */; };
 		E4CF96C013567F702CFE7D32 /* icon_99.png in Resources */ = {isa = PBXBuildFile; fileRef = 0F39C2B7A1AA0E7E70046EC1 /* icon_99.png */; };
 		E53B52712A4812182C1C07CF /* food_11.png in Resources */ = {isa = PBXBuildFile; fileRef = E7B756AACEE23235117B7980 /* food_11.png */; };
+		E6614F5896E57493CE72E4CC /* TransactionMetadataJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23727FE2334228D2DE1D9976 /* TransactionMetadataJournal.swift */; };
 		E7D7448AF6CF312891EACB66 /* icon_80.png in Resources */ = {isa = PBXBuildFile; fileRef = E0B623146B10248134E980A7 /* icon_80.png */; };
 		EA5E90FACA2FD436F4B2B417 /* finance_10.png in Resources */ = {isa = PBXBuildFile; fileRef = B57EBEEC6EA14E618E31C067 /* finance_10.png */; };
 		EC5C6F757B84CE821A0748DA /* DatabaseProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3214D9688CBB9DFA63C56642 /* DatabaseProvider.swift */; };
@@ -287,6 +292,7 @@
 		210972E942B08F255671AB10 /* SuishoujiFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuishoujiFixture.swift; sourceTree = "<group>"; };
 		22C9AB3D20D4F39EB4770CA8 /* GlobalSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalSearchView.swift; sourceTree = "<group>"; };
 		2351DCF95178BB2196D3D85D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		23727FE2334228D2DE1D9976 /* TransactionMetadataJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransactionMetadataJournal.swift; sourceTree = "<group>"; };
 		23B32D0CADCC876D10D9365C /* SyncTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncTypes.swift; sourceTree = "<group>"; };
 		24C806B239FFDBA64137D8E1 /* food_15.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = food_15.png; sourceTree = "<group>"; };
 		25EDCB708FCDE31AAB8D463D /* icon_86.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_86.png; sourceTree = "<group>"; };
@@ -343,6 +349,7 @@
 		662B12D4FD097EE1F4634120 /* 退款.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "退款.png"; sourceTree = "<group>"; };
 		6A559D08224D7E610A0FBB21 /* AccountCreationFlowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountCreationFlowView.swift; sourceTree = "<group>"; };
 		6ADA959C5272260FB51A2355 /* icon_84.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_84.png; sourceTree = "<group>"; };
+		6B20630AED0380A84784383E /* RecurringRuleUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecurringRuleUITests.swift; sourceTree = "<group>"; };
 		7555E7760AFDFB2D42E6F86A /* icon_138.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_138.png; sourceTree = "<group>"; };
 		7674D98FA19CB5ECE42A9CA7 /* RecurringModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecurringModels.swift; sourceTree = "<group>"; };
 		794863A5ACD6EEE4B3A6ABA3 /* LedgerSchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerSchema.swift; sourceTree = "<group>"; };
@@ -376,6 +383,7 @@
 		9C40AF811DA96880D6D5E667 /* icon_71.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_71.png; sourceTree = "<group>"; };
 		9CA2C3A2006A311E856FECA4 /* BonjourSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BonjourSync.swift; sourceTree = "<group>"; };
 		9CF2FF741189F19B6C3E0445 /* icon_54.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_54.png; sourceTree = "<group>"; };
+		A0EA378F7368BE6CCB59170F /* PersistentStoreRepairTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistentStoreRepairTests.swift; sourceTree = "<group>"; };
 		A2CDC744EF79273BFEACC3E4 /* daily_23.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = daily_23.png; sourceTree = "<group>"; };
 		A2D4E09622E7A9C0B3678897 /* icon_127.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_127.png; sourceTree = "<group>"; };
 		A3900C5E41DC886C12938D58 /* daily_20.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = daily_20.png; sourceTree = "<group>"; };
@@ -404,6 +412,7 @@
 		BE90D9D63C4E58AF90F850E2 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		C0C6AE115BBBADC292583A9A /* icon_2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_2.png; sourceTree = "<group>"; };
 		C2DDF7754A43444F71A2D0F1 /* RecurringRuleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecurringRuleTests.swift; sourceTree = "<group>"; };
+		C511B95415D62F956A7BF2C1 /* TransactionMetadataJournalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransactionMetadataJournalTests.swift; sourceTree = "<group>"; };
 		C58E8E4981F9B3B8D0921C5E /* icon_3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_3.png; sourceTree = "<group>"; };
 		C68A0515129C3D263168D420 /* food_66.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = food_66.png; sourceTree = "<group>"; };
 		C693CADB9A5257765DEBC61F /* icon_112.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_112.png; sourceTree = "<group>"; };
@@ -417,6 +426,7 @@
 		CBAB556A07012F462DB4DCA5 /* digital_6.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = digital_6.png; sourceTree = "<group>"; };
 		D024883216949BA222FB7187 /* XLSXReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XLSXReader.swift; sourceTree = "<group>"; };
 		D0BCAADB70CDED34758B8F4C /* MultiLedgerUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiLedgerUITests.swift; sourceTree = "<group>"; };
+		D140D2ACFF5C9605FFF58C23 /* RecurringNotificationRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecurringNotificationRouter.swift; sourceTree = "<group>"; };
 		D172F9E322050C8F141BE36B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		D179D3CDA990EF6D88E2D281 /* icon_18.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_18.png; sourceTree = "<group>"; };
 		D2CFB2B2E86D62FED3AC51EE /* icon_113.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_113.png; sourceTree = "<group>"; };
@@ -478,6 +488,7 @@
 			children = (
 				BE6826116FA388C92D64C373 /* TransactionComposer.swift */,
 				491DD022CD18F64450A5D67D /* TransactionEditorView.swift */,
+				23727FE2334228D2DE1D9976 /* TransactionMetadataJournal.swift */,
 			);
 			path = Transactions;
 			sourceTree = "<group>";
@@ -503,6 +514,7 @@
 				3E148AD5918998E53A87FDFC /* MiddleTapUITests.swift */,
 				D0BCAADB70CDED34758B8F4C /* MultiLedgerUITests.swift */,
 				02E1F7DCA9E736719E015527 /* QuickEntryUITests.swift */,
+				6B20630AED0380A84784383E /* RecurringRuleUITests.swift */,
 				444FE3780168757B4E3E3AE8 /* SuishoujiImportUITests.swift */,
 				A8622B748A11E65B62A6780A /* TransactionLifecycleUITests.swift */,
 			);
@@ -722,9 +734,11 @@
 				9C27514678CAEDC7A4799DF2 /* LanSyncTests.swift */,
 				A7ABE502E337C6696266B614 /* LedgerMathTests.swift */,
 				162B7410C5DB0CDF48960977 /* MultiLedgerTests.swift */,
+				A0EA378F7368BE6CCB59170F /* PersistentStoreRepairTests.swift */,
 				4B4906F9C16FB0BC9ED8D615 /* ReceiptParserTests.swift */,
 				C2DDF7754A43444F71A2D0F1 /* RecurringRuleTests.swift */,
 				1EEBFDA34683BE3DCFF4DEC8 /* SuishoujiImporterTests.swift */,
+				C511B95415D62F956A7BF2C1 /* TransactionMetadataJournalTests.swift */,
 				321AAF47829C57F7BC653C6D /* TransactionWriterTests.swift */,
 			);
 			path = LedgerReplicaTests;
@@ -780,6 +794,7 @@
 			isa = PBXGroup;
 			children = (
 				7674D98FA19CB5ECE42A9CA7 /* RecurringModels.swift */,
+				D140D2ACFF5C9605FFF58C23 /* RecurringNotificationRouter.swift */,
 				D68D1E2A48F8CCB665E50132 /* RecurringRuleEngine.swift */,
 				E8A08C72BA99EEB782B32068 /* RecurringRuleViews.swift */,
 			);
@@ -1134,6 +1149,7 @@
 				0E1BAC24C4B78E6FD23E35D9 /* MiddleTapUITests.swift in Sources */,
 				B18370CB260FE836EE5862CF /* MultiLedgerUITests.swift in Sources */,
 				6B23737B56B5C427BE90126F /* QuickEntryUITests.swift in Sources */,
+				59E5A2B9CDB5131FDC683B20 /* RecurringRuleUITests.swift in Sources */,
 				F7858BA8C39CFFE966C29DCC /* SuishoujiFixture.swift in Sources */,
 				63FAEE8469BA41216C379C32 /* SuishoujiImportUITests.swift in Sources */,
 				0E257A98CF7EC9366A701ADD /* TransactionLifecycleUITests.swift in Sources */,
@@ -1150,10 +1166,12 @@
 				9219758841C45841633BA3A2 /* LanSyncTests.swift in Sources */,
 				CDB8561FB9368794E7F16CCD /* LedgerMathTests.swift in Sources */,
 				56189873DF20778F77C4FEA8 /* MultiLedgerTests.swift in Sources */,
+				D4DF4E797FC2680FDE293EF1 /* PersistentStoreRepairTests.swift in Sources */,
 				15E1ED7EB23C0FBC2A9FFFF6 /* ReceiptParserTests.swift in Sources */,
 				CAEF6A11C9F3268EFAB00D4C /* RecurringRuleTests.swift in Sources */,
 				0B27A288E8ED509E31399D40 /* SuishoujiFixture.swift in Sources */,
 				B95BAD6FFAF4F652641A412C /* SuishoujiImporterTests.swift in Sources */,
+				3A7E86371C7C53179705D016 /* TransactionMetadataJournalTests.swift in Sources */,
 				86AC7EAD3B3869D6DE6AB40E /* TransactionWriterTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1201,6 +1219,7 @@
 				F5D32198937B38744656A201 /* ReceiptParser.swift in Sources */,
 				B6468F662EF206DC2DB5D1A6 /* RecognizeReceiptIntent.swift in Sources */,
 				84A739D3E3FA775CC44936DE /* RecurringModels.swift in Sources */,
+				374F8F6CA67A20B98086214B /* RecurringNotificationRouter.swift in Sources */,
 				954B279A703FD85441E4EBC1 /* RecurringRuleEngine.swift in Sources */,
 				2F69B0CB96CBFCBBF8471D6B /* RecurringRuleViews.swift in Sources */,
 				07C5AD1DE60D241A124F1DBF /* RootView.swift in Sources */,
@@ -1214,6 +1233,7 @@
 				8B16339AD9F60FBCC0DABD2D /* SyncTypes.swift in Sources */,
 				197ED1D88EA4A3A511AEC43F /* TransactionComposer.swift in Sources */,
 				99F797CA6D1E610FD23CDC64 /* TransactionEditorView.swift in Sources */,
+				E6614F5896E57493CE72E4CC /* TransactionMetadataJournal.swift in Sources */,
 				CFFA5BD4BC5A0F89FB2FFD8C /* XLSXReader.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

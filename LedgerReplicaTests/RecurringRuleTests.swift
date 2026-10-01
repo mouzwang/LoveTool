@@ -272,4 +272,108 @@ final class RecurringRuleTests: XCTestCase {
         let currentBalance = account.currentBalanceMinor ?? LedgerMath.balanceMinor(for: account)
         XCTAssertEqual(currentBalance, 1_200_000)
     }
+    private func manualFixture() throws -> (RecurringRule, Account, Date) {
+        let ledger = Ledger(name: "手动账本", currencyCode: "CNY")
+        let account = Account(name: "钱包", kind: .cash, typeName: "现金", systemSymbol: "wallet.pass", colorHex: "333333", openingBalanceMinor: 10_000, ledger: ledger)
+        context.insert(ledger)
+        context.insert(account)
+        let cal = Calendar.current
+        let start = cal.date(from: DateComponents(year: 2026, month: 1, day: 1))!
+        let now = cal.date(from: DateComponents(year: 2026, month: 3, day: 16))!
+        let rule = RecurringRule(name: "房租", amountMinor: 1000, categoryName: "住房", accountName: account.name, accountID: account.id, frequency: .monthly, frequencyValue: 15, startDate: start, isAutoCommit: false, ledger: ledger)
+        context.insert(rule)
+        try context.save()
+        return (rule, account, now)
+    }
+
+    func testManualCatchUpKeepsCursorAndBalanceUntilConfirmed() throws {
+        let (rule, account, now) = try manualFixture()
+        XCTAssertEqual(try RecurringRuleEngine.catchUp(in: context, now: now), 0)
+        XCTAssertNil(rule.lastExecutedAt)
+        XCTAssertEqual(account.currentBalanceMinor ?? account.openingBalanceMinor, 10_000)
+        let pending = try XCTUnwrap(RecurringRuleEngine.pendingOccurrences(rules: [rule], now: now).first)
+        XCTAssertEqual(pending.remainingCount, 3)
+        let entry = try RecurringRuleEngine.confirm(pending, in: context, now: now)
+        XCTAssertEqual(entry.occurredAt, pending.dueDate)
+        XCTAssertEqual(account.currentBalanceMinor, 9_000)
+        XCTAssertEqual(RecurringRuleEngine.pendingOccurrences(rules: [rule], now: now).first?.remainingCount, 2)
+        XCTAssertThrowsError(try RecurringRuleEngine.confirm(pending, in: context, now: now))
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<LedgerEntry>()), 1)
+        XCTAssertEqual(account.currentBalanceMinor, 9_000)
+    }
+
+    func testMissingUUIDDoesNotFallBackToSameNameAccount() throws {
+        let (rule, account, now) = try manualFixture()
+        rule.accountID = UUID()
+        try context.save()
+        let pending = try XCTUnwrap(RecurringRuleEngine.pendingOccurrences(rules: [rule], now: now).first)
+        XCTAssertThrowsError(try RecurringRuleEngine.confirm(pending, in: context, now: now))
+        XCTAssertNil(rule.lastExecutedAt)
+        XCTAssertEqual(account.currentBalanceMinor ?? account.openingBalanceMinor, 10_000)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<LedgerEntry>()), 0)
+    }
+
+    func testSameNamedRulesHaveIndependentOccurrenceIDs() throws {
+        let (first, account, now) = try manualFixture()
+        let second = RecurringRule(name: first.name, amountMinor: first.amountMinor, categoryName: first.categoryName, accountName: account.name, accountID: account.id, frequency: .monthly, frequencyValue: 15, startDate: first.startDate, isAutoCommit: false, ledger: first.ledger)
+        context.insert(second)
+        try context.save()
+        for rule in [first, second] {
+            let pending = try XCTUnwrap(RecurringRuleEngine.pendingOccurrences(rules: [rule], now: now).first)
+            _ = try RecurringRuleEngine.confirm(pending, in: context, now: now)
+        }
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<LedgerEntry>()), 2)
+        XCTAssertEqual(account.currentBalanceMinor, 8_000)
+    }
+
+    func testRuleCursorAndEntrySurvivePersistentRelaunch() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".store")
+        defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) } }
+        let configuration = ModelConfiguration(url: url)
+        var firstContainer: ModelContainer? = try ModelContainer(for: Schema(versionedSchema: LedgerSchemaV4.self), configurations: configuration)
+        var firstContext: ModelContext? = ModelContext(firstContainer!)
+        let ledger = Ledger(name: "持久化账本", currencyCode: "CNY")
+        let account = Account(name: "现金", kind: .cash, typeName: "现金", systemSymbol: "wallet.pass", colorHex: "333333", openingBalanceMinor: 10_000, ledger: ledger)
+        let start = Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 1))!
+        let now = Calendar.current.date(from: DateComponents(year: 2026, month: 2, day: 16))!
+        let rule = RecurringRule(name: "房租", amountMinor: 1000, categoryName: "住房", accountName: account.name, accountID: account.id, frequency: .monthly, frequencyValue: 15, startDate: start, isAutoCommit: false, ledger: ledger)
+        firstContext!.insert(ledger); firstContext!.insert(account); firstContext!.insert(rule)
+        try firstContext!.save()
+        let pending = try XCTUnwrap(RecurringRuleEngine.pendingOccurrences(rules: [rule], now: now).first)
+        _ = try RecurringRuleEngine.confirm(pending, in: firstContext!, now: now)
+        firstContext = nil; firstContainer = nil
+        let reopened = try ModelContainer(for: Schema(versionedSchema: LedgerSchemaV4.self), configurations: configuration)
+        let newContext = ModelContext(reopened)
+        let rules = try newContext.fetch(FetchDescriptor<RecurringRule>())
+        XCTAssertEqual(RecurringRuleEngine.pendingOccurrences(rules: rules, now: now).first?.remainingCount, 1)
+        XCTAssertEqual(try newContext.fetchCount(FetchDescriptor<LedgerEntry>()), 1)
+        XCTAssertEqual(try newContext.fetch(FetchDescriptor<Account>()).first?.currentBalanceMinor, 9_000)
+    }
+
+    func testAmountInputUsesMinorUnitsAndNormalizesChineseDecimalKeyboard() {
+        XCTAssertEqual(RecurringRuleEngine.amountMinor(from: "12。34"), 1234)
+        XCTAssertEqual(RecurringRuleEngine.amountMinor(from: "12．35"), 1235)
+        XCTAssertNil(RecurringRuleEngine.amountMinor(from: "12元"))
+        XCTAssertNil(RecurringRuleEngine.amountMinor(from: "-1"))
+        XCTAssertNil(RecurringRuleEngine.amountMinor(from: "0"))
+    }
+
+    func testLegacyManualCursorRestoresUnwrittenDatesWithoutChargingOrReplayingDeletedEntries() throws {
+        let (rule, account, now) = try manualFixture()
+        let dates = RecurringRuleEngine.calculateDueDates(rule: rule, to: now)
+        rule.lastExecutedAt = dates.last
+        try context.save()
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        try RecurringRuleEngine.repairLegacyManualCursors(rules: [rule], in: context, defaults: defaults)
+        XCTAssertNil(rule.lastExecutedAt)
+        XCTAssertEqual(RecurringRuleEngine.pendingOccurrences(rules: [rule], now: now).first?.remainingCount, 3)
+        XCTAssertEqual(account.currentBalanceMinor ?? account.openingBalanceMinor, 10_000)
+        let pending = try XCTUnwrap(RecurringRuleEngine.pendingOccurrences(rules: [rule], now: now).first)
+        let entry = try RecurringRuleEngine.confirm(pending, in: context, now: now)
+        try TransactionWriter.delete(entry, in: context)
+        try RecurringRuleEngine.repairLegacyManualCursors(rules: [rule], in: context, defaults: defaults)
+        XCTAssertEqual(rule.lastExecutedAt, dates.first)
+        XCTAssertEqual(RecurringRuleEngine.pendingOccurrences(rules: [rule], now: now).first?.remainingCount, 2)
+    }
+
 }

@@ -1,6 +1,7 @@
 import SwiftData
 import SwiftUI
 import os
+import UserNotifications
 
 @main
 struct LedgerReplicaApp: App {
@@ -14,6 +15,7 @@ struct LedgerReplicaApp: App {
 
     init() {
         PerformanceTrace.markLaunchStarted()
+        UNUserNotificationCenter.current().delegate = RecurringNotificationRouter.shared
         let container: ModelContainer
         do {
             if ProcessInfo.processInfo.arguments.contains("-ui-testing-reset") {
@@ -67,6 +69,21 @@ struct LedgerReplicaApp: App {
         }
     }
 
+    #if DEBUG
+    @MainActor
+    private static func seedRecurringFixture(in context: ModelContext) throws {
+        guard try context.fetch(FetchDescriptor<RecurringRule>()).isEmpty,
+              let ledger = try context.fetch(FetchDescriptor<Ledger>()).first else { return }
+        let account = Account(name: "周期测试卡", kind: .cash, typeName: "现金", systemSymbol: "wallet.pass", colorHex: "F6B51F", openingBalanceMinor: 10_000, ledger: ledger)
+        context.insert(account)
+        let calendar = Calendar.current
+        let start = calendar.date(from: DateComponents(year: 2020, month: 1, day: 1))!
+        let end = calendar.date(from: DateComponents(year: 2020, month: 2, day: 16))!
+        context.insert(RecurringRule(name: "待确认房租", amountMinor: 1_000, categoryName: "住房", accountName: account.name, accountID: account.id, frequency: .monthly, frequencyValue: 15, startDate: start, endDate: end, isAutoCommit: false, notificationEnabled: false, ledger: ledger))
+        try context.save()
+    }
+    #endif
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -77,6 +94,17 @@ struct LedgerReplicaApp: App {
                 .environment(ledgerManager)
                 .task {
                     await AppBootstrapper.prepare(in: modelContainer)
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-ui-testing-recurring-fixture") {
+                        try? Self.seedRecurringFixture(in: modelContainer.mainContext)
+                    }
+                    #endif
+                    try? RecurringRuleEngine.catchUp(in: modelContainer.mainContext)
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-ui-testing-open-recurring") {
+                        RecurringNotificationRouter.shared.showsRules = true
+                    }
+                    #endif
                     _ = ledgerManager.resolveActiveLedger(in: modelContainer.mainContext)
                     catalog.refresh(from: modelContainer.mainContext)
                     catalog.prewarmSymbols()
