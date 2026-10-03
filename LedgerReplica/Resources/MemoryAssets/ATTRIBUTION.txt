@@ -1,0 +1,14 @@
+Earth texture: NASA Blue Marble Next Generation, August 2004, topographic relief.
+Credit: NASA / Reto Stöckli, Visible Earth / Earth Observatory.
+Source: https://eoimages.gsfc.nasa.gov/images/imagerecords/74000/74418/world.topo.200408.3x5400x2700.jpg
+The original equirectangular texture is resized to 4096 x 2048 for memory and rendering cost.
+Media use guidelines: https://www.nasa.gov/nasa-brand-center/images-and-media/
+No NASA logos or endorsement are included. Attribution also appears on the memory home screen.
+
+City coordinate fallback: GeoNames cities15000 and admin1CodesASCII
+Source: https://download.geonames.org/export/dump/
+Retrieved: 2026-10-01; 34,152 cities (population >15,000 and administrative capitals).
+License: Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/
+Credit: GeoNames, https://www.geonames.org/
+Changes: converted city names/aliases, admin1 names, country codes, coordinates and population into bundled JSON.
+Reproduce with scripts/build_memory_city_catalog.py and the source downloads.

@@ -15,6 +15,7 @@ targets:
     sources:
       - path: LedgerReplica
     resources:
+      - path: LedgerReplica/Resources/MemoryAssets
       - path: LedgerReplica/CategoryAssets
       - path: LedgerReplica/Resources/双击自动记账.shortcut
     settings:

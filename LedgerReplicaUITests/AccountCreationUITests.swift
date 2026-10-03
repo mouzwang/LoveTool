@@ -39,7 +39,9 @@ final class AccountCreationUITests: XCTestCase {
         app.buttons["资产"].tap()
 
         XCTAssertTrue(app.staticTexts["日常储蓄卡"].waitForExistence(timeout: 5))
-        app.staticTexts["日常储蓄卡"].tap()
+        let accountRow = app.descendants(matching: .any)["account-row-日常储蓄卡"].firstMatch
+        XCTAssertTrue(accountRow.waitForExistence(timeout: 5))
+        accountRow.tap()
         XCTAssertTrue(app.navigationBars["账户详情"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["记一笔"].exists)
         XCTAssertTrue(app.buttons["AI 记账"].exists)

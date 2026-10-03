@@ -5,6 +5,7 @@ private enum RootTab: Hashable {
     case ledger
     case assets
     case statistics
+    case memories
 }
 
 struct RootView: View {
@@ -49,9 +50,15 @@ struct RootView: View {
                         systemSymbol: "chart.bar.fill",
                         isSelected: selectedTab == .statistics
                     ) { selectedTab = .statistics }
+                    BottomTabButton(
+                        title: "回忆",
+                        systemSymbol: "globe.asia.australia.fill",
+                        isSelected: selectedTab == .memories,
+                        selectedTint: AppTheme.memoryGold
+                    ) { selectedTab = .memories }
                 }
                 .frame(height: 56)
-                .background(AppTheme.canvas)
+                .background(selectedTab == .memories ? AppTheme.memorySpace : AppTheme.canvas)
             }
 
             RootFloatingActions(
@@ -97,6 +104,8 @@ struct RootView: View {
                 }
             }
         }
+        .environment(\.colorScheme, selectedTab == .memories ? .dark : .light)
+        .preferredColorScheme(selectedTab == .memories ? .dark : .light)
         .onAppear { PerformanceTrace.markLaunchInteractive() }
     }
 
@@ -117,6 +126,7 @@ private struct RootTabContent: View {
     let onAddAccount: () -> Void
     let onLedgerNavigationChanged: (Bool) -> Void
     let onAccountNavigationChanged: (Bool) -> Void
+    @State private var memoriesLoaded = false
 
     var body: some View {
         ZStack {
@@ -132,6 +142,15 @@ private struct RootTabContent: View {
                 .opacity(selectedTab == .statistics ? 1 : 0)
                 .allowsHitTesting(selectedTab == .statistics)
                 .accessibilityHidden(selectedTab != .statistics)
+            if memoriesLoaded {
+                MemoriesRootView(isActive: selectedTab == .memories)
+                    .opacity(selectedTab == .memories ? 1 : 0)
+                    .allowsHitTesting(selectedTab == .memories)
+                    .accessibilityHidden(selectedTab != .memories)
+            }
+        }
+        .onChange(of: selectedTab, initial: true) { _, tab in
+            if tab == .memories { memoriesLoaded = true }
         }
     }
 }
@@ -222,6 +241,7 @@ private struct BottomTabButton: View {
     let title: String
     let systemSymbol: String
     let isSelected: Bool
+    var selectedTint: Color = AppTheme.blue
     let action: () -> Void
 
     var body: some View {
@@ -233,7 +253,7 @@ private struct BottomTabButton: View {
                 Text(title)
                     .font(.system(size: 10, weight: .medium))
             }
-            .foregroundStyle(isSelected ? AppTheme.blue : Color(hex: "A6A6A8"))
+            .foregroundStyle(isSelected ? selectedTint : Color(hex: "A6A6A8"))
             .frame(maxWidth: .infinity)
         }
         .accessibilityLabel(title)

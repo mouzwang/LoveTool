@@ -9,6 +9,16 @@ enum AppTheme {
     static let transfer = Color(hex: "F7B91D")
     static let canvas = Color(hex: "F5F5F6")
     static let secondaryText = Color(hex: "8D8D92")
+    static let memorySpace = Color(hex: "071322")
+    static let memoryPanel = Color(hex: "15253A")
+    static let memoryMuted = Color(hex: "9AADC6")
+    static let memoryGold = Color(hex: "F2CA78")
+    static let memoryGlow = Color(hex: "288EDF")
+    static let memoryBeaconCore = Color(hex: "FFF2CF")
+    static let memoryLabelText = Color(hex: "EAF0F7")
+    static let memoryLabelFontSize: CGFloat = 13
+    static let memoryLabelRadius: CGFloat = 9
+    static let memoryBeaconHalfCycle: Double = 1.6
     static let cardRadius: CGFloat = 18
 }
 
