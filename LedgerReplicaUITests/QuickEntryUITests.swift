@@ -107,6 +107,7 @@ final class QuickEntryUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
         createTestAccount(in: app)
         app.launchArguments = []
 
@@ -171,6 +172,7 @@ final class QuickEntryUITests: XCTestCase {
         }
         let app = XCUIApplication()
         app.launch()
+        app.openBookkeepingFromToolbox()
         let avatar = app.buttons["ledger_avatar_button"]
         XCTAssertTrue(avatar.waitForExistence(timeout: 10))
         avatar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -209,6 +211,7 @@ final class QuickEntryUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         let switchButton = app.buttons["ledger_switch_button"]
         XCTAssertTrue(switchButton.waitForExistence(timeout: 10))
@@ -271,11 +274,13 @@ final class QuickEntryUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
         createTestAccount(in: app)
 
         app.terminate()
         app.launchArguments = ["-ui-testing-quick-entry"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         let amountText = app.staticTexts["quick_entry_amount_text"]
         XCTAssertTrue(amountText.waitForExistence(timeout: 5))

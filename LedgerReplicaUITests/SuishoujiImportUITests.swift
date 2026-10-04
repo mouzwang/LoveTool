@@ -6,6 +6,7 @@ final class SuishoujiImportUITests: XCTestCase {
         app.launchArguments = ["-ui-testing-reset"]
         app.launchEnvironment["SUISHOUJI_UI_FIXTURE"] = SuishoujiFixture.workbook().base64EncodedString()
         app.launch()
+        app.openBookkeepingFromToolbox()
         openImport(app); pickFile(app)
         XCTAssertTrue(app.staticTexts["文件预览"].waitForExistence(timeout: 10))
         for index in 0..<2 {
@@ -34,6 +35,7 @@ final class SuishoujiImportUITests: XCTestCase {
         XCTAssertTrue(app.buttons["import-choose-file"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["import-success"].exists)
         app.terminate(); app.launchArguments = []; app.launch()
+        app.openBookkeepingFromToolbox()
         app.buttons["资产"].tap()
         XCTAssertFalse(app.buttons["account-row-测试现金"].exists)
         XCTAssertFalse(app.buttons["account-row-测试储蓄"].exists)
@@ -53,6 +55,7 @@ final class SuishoujiImportUITests: XCTestCase {
         app.launchArguments = ["-ui-testing-reset"]
         app.launchEnvironment["SUISHOUJI_UI_FIXTURE"] = SuishoujiFixture.workbook().base64EncodedString()
         app.launch()
+        app.openBookkeepingFromToolbox()
         openImport(app)
         pickFile(app)
         XCTAssertTrue(app.staticTexts["文件预览"].waitForExistence(timeout: 10))
@@ -90,6 +93,7 @@ final class SuishoujiImportUITests: XCTestCase {
         app.terminate()
         app.launchArguments = []
         app.launch()
+        app.openBookkeepingFromToolbox()
         app.buttons["资产"].tap()
         XCTAssertTrue(app.staticTexts["测试现金"].waitForExistence(timeout: 10))
         let persisted = app.buttons["account-row-测试现金"]
@@ -109,6 +113,7 @@ final class SuishoujiImportUITests: XCTestCase {
         app.launchArguments = ["-ui-testing-reset"]
         app.launchEnvironment["SUISHOUJI_UI_FIXTURE"] = SuishoujiFixture.workbook(invalid: true).base64EncodedString()
         app.launch()
+        app.openBookkeepingFromToolbox()
         openImport(app)
         app.buttons["import-choose-file"].tap()
         XCTAssertTrue(app.buttons["取消"].waitForExistence(timeout: 5))
@@ -125,6 +130,7 @@ final class SuishoujiImportUITests: XCTestCase {
         app.terminate()
         app.launchArguments = []
         app.launch()
+        app.openBookkeepingFromToolbox()
         app.buttons["资产"].tap()
         XCTAssertFalse(app.staticTexts["测试现金"].exists)
     }

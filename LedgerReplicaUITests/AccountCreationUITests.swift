@@ -5,6 +5,7 @@ final class AccountCreationUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         let assetsTab = app.buttons["资产"]
         XCTAssertTrue(assetsTab.waitForExistence(timeout: 5))
@@ -36,6 +37,7 @@ final class AccountCreationUITests: XCTestCase {
         app.terminate()
         app.launchArguments = []
         app.launch()
+        app.openBookkeepingFromToolbox()
         app.buttons["资产"].tap()
 
         XCTAssertTrue(app.staticTexts["日常储蓄卡"].waitForExistence(timeout: 5))
@@ -59,6 +61,7 @@ final class AccountCreationUITests: XCTestCase {
     func testSettingsViewHasNoMembershipEntry() {
         let app = XCUIApplication()
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         let avatarButton = app.buttons["ledger_avatar_button"]
         XCTAssertTrue(avatarButton.waitForExistence(timeout: 5), "首页应存在设置头像入口")
@@ -85,6 +88,7 @@ final class AccountCreationUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         let assetsTab = app.buttons["资产"]
         XCTAssertTrue(assetsTab.waitForExistence(timeout: 5))

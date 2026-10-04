@@ -23,7 +23,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.yusir.ledgerreplica
         PRODUCT_NAME: LedgerReplica
         GENERATE_INFOPLIST_FILE: true
-        INFOPLIST_KEY_CFBundleDisplayName: 喵喵记账
+        INFOPLIST_KEY_CFBundleDisplayName: 爱情工具箱
         INFOPLIST_KEY_UIFileSharingEnabled: true
         INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: true
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "语音输入用于 AI 记账时识别您说的话"

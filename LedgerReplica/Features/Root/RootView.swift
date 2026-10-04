@@ -5,10 +5,9 @@ private enum RootTab: Hashable {
     case ledger
     case assets
     case statistics
-    case memories
 }
 
-struct RootView: View {
+struct LedgerToolView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @Environment(TransactionCatalog.self) private var catalog
@@ -50,15 +49,10 @@ struct RootView: View {
                         systemSymbol: "chart.bar.fill",
                         isSelected: selectedTab == .statistics
                     ) { selectedTab = .statistics }
-                    BottomTabButton(
-                        title: "回忆",
-                        systemSymbol: "globe.asia.australia.fill",
-                        isSelected: selectedTab == .memories,
-                        selectedTint: AppTheme.memoryGold
-                    ) { selectedTab = .memories }
+
                 }
                 .frame(height: 56)
-                .background(selectedTab == .memories ? AppTheme.memorySpace : AppTheme.canvas)
+                .background(AppTheme.canvas)
             }
 
             RootFloatingActions(
@@ -104,8 +98,7 @@ struct RootView: View {
                 }
             }
         }
-        .environment(\.colorScheme, selectedTab == .memories ? .dark : .light)
-        .preferredColorScheme(selectedTab == .memories ? .dark : .light)
+        .environment(\.colorScheme, .light)
         .onAppear { PerformanceTrace.markLaunchInteractive() }
     }
 
@@ -126,32 +119,27 @@ private struct RootTabContent: View {
     let onAddAccount: () -> Void
     let onLedgerNavigationChanged: (Bool) -> Void
     let onAccountNavigationChanged: (Bool) -> Void
-    @State private var memoriesLoaded = false
 
     var body: some View {
         ZStack {
             LedgerHomeView(onAdd: {}, onNavigationDepthChanged: onLedgerNavigationChanged)
+                .zIndex(selectedTab == .ledger ? 1 : 0)
                 .opacity(selectedTab == .ledger ? 1 : 0)
                 .allowsHitTesting(selectedTab == .ledger)
                 .accessibilityHidden(selectedTab != .ledger)
             AccountsView(onAdd: onAddAccount, onNavigationDepthChanged: onAccountNavigationChanged)
+                .zIndex(selectedTab == .assets ? 1 : 0)
                 .opacity(selectedTab == .assets ? 1 : 0)
                 .allowsHitTesting(selectedTab == .assets)
                 .accessibilityHidden(selectedTab != .assets)
             StatisticsView()
+                .zIndex(selectedTab == .statistics ? 1 : 0)
                 .opacity(selectedTab == .statistics ? 1 : 0)
                 .allowsHitTesting(selectedTab == .statistics)
                 .accessibilityHidden(selectedTab != .statistics)
-            if memoriesLoaded {
-                MemoriesRootView(isActive: selectedTab == .memories)
-                    .opacity(selectedTab == .memories ? 1 : 0)
-                    .allowsHitTesting(selectedTab == .memories)
-                    .accessibilityHidden(selectedTab != .memories)
-            }
+
         }
-        .onChange(of: selectedTab, initial: true) { _, tab in
-            if tab == .memories { memoriesLoaded = true }
-        }
+
     }
 }
 

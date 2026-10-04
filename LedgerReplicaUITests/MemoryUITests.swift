@@ -6,7 +6,7 @@ final class MemoryUITests: XCTestCase {
         app.launchArguments = (reset ? ["-ui-testing-reset", "-ui-testing-memory-reset"] : []) + (mockSearch ? ["-ui-testing-memory-search"] : []) + extra
         app.launch()
         XCTAssertTrue(app.buttons["回忆"].waitForExistence(timeout: 15))
-        app.buttons["回忆"].tap()
+        app.openToolFromToolbox("回忆")
         XCTAssertTrue(app.staticTexts["memory_home_title"].waitForExistence(timeout: 10))
         return app
     }
@@ -102,7 +102,7 @@ final class MemoryUITests: XCTestCase {
         waitLabel(app.staticTexts["memory_detail_title"], contains: "巴黎测试回忆")
         app.terminate()
         app.launchArguments = ["-ui-testing-memory-search"]
-        app.launch(); app.buttons["回忆"].tap()
+        app.launch(); app.openToolFromToolbox("回忆")
         XCTAssertTrue(app.staticTexts["memory_home_title"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["memory_marker_FR_Paris"].waitForExistence(timeout: 10), "Cold launch fits the existing overseas city")
         app.buttons["memory_all_cities"].tap()
@@ -117,7 +117,7 @@ final class MemoryUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["删除这段回忆及所有照片？"].waitForExistence(timeout: 5))
         app.sheets.buttons["删除整段回忆"].tap()
         XCTAssertTrue(app.staticTexts["memory_detail_title"].waitForNonExistence(timeout: 10))
-        app.terminate(); app.launch(); app.buttons["回忆"].tap()
+        app.terminate(); app.launch(); app.openToolFromToolbox("回忆")
         waitLabel(app.staticTexts["memory_summary"], contains: "0 座城市 · 0 段回忆")
     }
 
@@ -137,14 +137,14 @@ final class MemoryUITests: XCTestCase {
         XCTAssertNotEqual(earth.value as? String, start)
         earth.pinch(withScale: 0.6, velocity: -1)
         let changed = earth.value as? String
-        app.buttons["资产"].tap(); XCTAssertTrue(app.staticTexts["assets_title"].waitForExistence(timeout: 5))
+        app.openToolFromToolbox("记账"); app.buttons["资产"].tap(); XCTAssertTrue(app.staticTexts["assets_title"].waitForExistence(timeout: 5))
         capture(app, "Memories-regression-assets-after-tab")
-        app.buttons["回忆"].tap(); XCTAssertEqual(globe(app).value as? String, changed)
+        app.openToolFromToolbox("回忆"); XCTAssertEqual(globe(app).value as? String, changed)
         app.buttons["memory_fit_footprints"].tap()
         _ = globe(app)
         XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "经度105.0"), object: earth)], timeout: 5) == .completed)
         capture(app, "Memories-reset-to-China")
-        app.buttons["统计"].tap(); XCTAssertTrue(app.staticTexts["暂无统计数据"].waitForExistence(timeout: 5))
+        app.openToolFromToolbox("记账"); app.buttons["统计"].tap(); XCTAssertTrue(app.staticTexts["暂无统计数据"].waitForExistence(timeout: 5))
         app.buttons["账本"].tap(); XCTAssertTrue(app.buttons["ledger_avatar_button"].waitForExistence(timeout: 5))
         capture(app, "Memories-regression-ledger-after-tab")
     }

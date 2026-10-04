@@ -26,7 +26,7 @@ final class MemoryDeviceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-memory-device-qa", "-ui-testing-memory-device-qa-reset"]
         app.launch()
-        XCTAssertTrue(app.buttons["回忆"].waitForExistence(timeout: 30)); app.buttons["回忆"].tap()
+        XCTAssertTrue(app.buttons["回忆"].waitForExistence(timeout: 30)); app.openToolFromToolbox("回忆")
         wait(app.staticTexts["memory_summary"], contains: "2 座城市 · 3 段回忆")
         wait(globe(app), key: "value", contains: "已加载")
         XCTAssertTrue((globe(app).value as? String ?? "").contains("经度105.0"))
@@ -42,8 +42,8 @@ final class MemoryDeviceUITests: XCTestCase {
         wait(globe(app), key: "value", contains: "经度105.0")
         globe(app).swipeLeft()
         let rotated = globe(app).value as? String ?? ""
-        app.buttons["资产"].tap(); XCTAssertTrue(app.staticTexts["净资产"].waitForExistence(timeout: 15))
-        app.buttons["回忆"].tap(); XCTAssertEqual(globe(app).value as? String ?? "", rotated)
+        app.openToolFromToolbox("记账"); app.buttons["资产"].tap(); XCTAssertTrue(app.staticTexts["净资产"].waitForExistence(timeout: 15))
+        app.openToolFromToolbox("回忆"); XCTAssertEqual(globe(app).value as? String ?? "", rotated)
         XCUIDevice.shared.press(.home); app.activate()
         XCTAssertEqual(globe(app).value as? String ?? "", rotated)
         app.buttons["memory_fit_footprints"].tap()
@@ -55,7 +55,7 @@ final class MemoryDeviceUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-memory-device-qa", "-ui-testing-memory-device-qa-reset"]
-        app.launch(); XCTAssertTrue(app.buttons["回忆"].waitForExistence(timeout: 30)); app.buttons["回忆"].tap()
+        app.launch(); XCTAssertTrue(app.buttons["回忆"].waitForExistence(timeout: 30)); app.openToolFromToolbox("回忆")
         wait(app.staticTexts["memory_summary"], contains: "2 座城市 · 3 段回忆")
         wait(globe(app), key: "value", contains: "已加载")
         let options = XCTMeasureOptions(); options.iterationCount = 3
@@ -81,7 +81,7 @@ final class MemoryDeviceUITests: XCTestCase {
             wait(app.staticTexts["memory_detail_title"], contains: "真机保存\(index)")
             wait(app.staticTexts["memory_detail_count"], contains: "1 / 30")
             app.terminate(); app.launchArguments = ["-ui-testing-memory-device-qa"]; app.launch()
-            app.buttons["回忆"].tap()
+            app.openToolFromToolbox("回忆")
             wait(globe(app), key: "value", contains: "经度105.0")
             wait(app.staticTexts["memory_summary"], contains: "2 座城市 · 3 段回忆")
             app.buttons["memory_marker_CN_杭州市"].tap(); app.buttons["memory_preview_open"].tap()
@@ -90,14 +90,14 @@ final class MemoryDeviceUITests: XCTestCase {
             wait(app.staticTexts["memory_detail_count"], contains: "1 / 30")
         }
         capture(app, "Phone-saved-and-reopened")
-        app.terminate(); app.launch(); app.buttons["回忆"].tap()
+        app.terminate(); app.launch(); app.openToolFromToolbox("回忆")
         wait(globe(app), key: "value", contains: "经度105.0")
         app.buttons["memory_all_cities"].tap(); app.buttons["memory_list_FR_Paris"].tap()
         wait(app.staticTexts["memory_city_summary"], contains: "1 段回忆 · 2 张照片")
         capture(app, "Phone-overseas-city")
         // End with the ordinary app and remove only the synthetic QA directory.
         app.terminate(); app.launchArguments = ["-ui-testing-memory-device-qa-cleanup"]; app.launch()
-        app.buttons["回忆"].tap(); XCTAssertTrue(app.staticTexts["memory_home_title"].waitForExistence(timeout: 20))
+        app.openToolFromToolbox("回忆"); XCTAssertTrue(app.staticTexts["memory_home_title"].waitForExistence(timeout: 20))
         wait(globe(app), key: "value", contains: "已加载")
         capture(app, "Phone-real-memory-home")
         app.terminate(); app.launchArguments = []; app.launch()
@@ -106,12 +106,12 @@ final class MemoryDeviceUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-memory-device-qa", "-ui-testing-memory-device-qa-reset"]
-        app.launch(); XCTAssertTrue(app.buttons["回忆"].waitForExistence(timeout: 30)); app.buttons["回忆"].tap()
+        app.launch(); XCTAssertTrue(app.buttons["回忆"].waitForExistence(timeout: 30)); app.openToolFromToolbox("回忆")
         wait(app.staticTexts["memory_summary"], contains: "2 座城市 · 3 段回忆")
         for index in 1...3 {
             app.terminate()
             app.launchArguments = ["-ui-testing-memory-device-qa", "-ui-testing-memory-device-qa-append"]
-            app.launch(); app.buttons["回忆"].tap()
+            app.launch(); app.openToolFromToolbox("回忆")
             wait(globe(app), key: "value", contains: "已加载")
             app.buttons["memory_marker_CN_杭州市"].tap(); app.buttons["memory_preview_open"].tap()
             wait(app.staticTexts["memory_city_summary"], contains: "2 段回忆 · \(31 + index) 张照片")
@@ -121,20 +121,20 @@ final class MemoryDeviceUITests: XCTestCase {
         // A further cold launch without append verifies the last inserted photo
         // was committed rather than only visible in the current model context.
         app.terminate(); app.launchArguments = ["-ui-testing-memory-device-qa"]; app.launch()
-        app.buttons["回忆"].tap(); wait(globe(app), key: "value", contains: "已加载")
+        app.openToolFromToolbox("回忆"); wait(globe(app), key: "value", contains: "已加载")
         app.buttons["memory_marker_CN_杭州市"].tap(); app.buttons["memory_preview_open"].tap()
         wait(app.staticTexts["memory_city_summary"], contains: "2 段回忆 · 34 张照片")
         app.buttons["memory_city_entry_真机测试 · 杭州30张"].tap()
         wait(app.staticTexts["memory_detail_count"], contains: "1 / 33")
         capture(app, "Phone-cold-launch-append-persisted")
         app.terminate(); app.launchArguments = ["-ui-testing-memory-device-qa-cleanup"]; app.launch()
-        app.buttons["回忆"].tap(); wait(globe(app), key: "value", contains: "已加载")
+        app.openToolFromToolbox("回忆"); wait(globe(app), key: "value", contains: "已加载")
         app.terminate(); app.launchArguments = []; app.launch()
     }
     func test03RealLibraryPickerCancellationAndReadOnlyFinance() {
         continueAfterFailure = false
         let app = XCUIApplication(); app.launchArguments = []; app.launch()
-        XCTAssertTrue(app.buttons["回忆"].waitForExistence(timeout: 30)); app.buttons["回忆"].tap()
+        XCTAssertTrue(app.buttons["回忆"].waitForExistence(timeout: 30)); app.openToolFromToolbox("回忆")
         wait(globe(app), key: "value", contains: "已加载")
         let originalSummary = app.staticTexts["memory_summary"].label
         // Wait out the device's temporary developer launch-statistics overlay.
@@ -156,10 +156,10 @@ final class MemoryDeviceUITests: XCTestCase {
         capture(app, "Phone-real-add-form")
         app.buttons["取消"].firstMatch.tap()
         wait(app.staticTexts["memory_summary"], contains: originalSummary)
-        app.buttons["资产"].tap(); XCTAssertTrue(app.staticTexts["净资产"].waitForExistence(timeout: 15))
+        app.openToolFromToolbox("记账"); app.buttons["资产"].tap(); XCTAssertTrue(app.staticTexts["净资产"].waitForExistence(timeout: 15))
         app.buttons["统计"].tap(); XCTAssertTrue(app.staticTexts["收支统计"].waitForExistence(timeout: 15))
         app.buttons["账本"].tap(); XCTAssertTrue(app.staticTexts["ledger_title"].waitForExistence(timeout: 15))
-        app.buttons["回忆"].tap(); wait(globe(app), key: "value", contains: "经度105.0")
+        app.openToolFromToolbox("回忆"); wait(globe(app), key: "value", contains: "经度105.0")
         app.terminate(); app.launchArguments = []; app.launch()
     }
 }

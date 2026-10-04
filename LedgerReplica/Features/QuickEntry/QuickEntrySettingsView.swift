@@ -111,7 +111,7 @@ struct QuickEntrySettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("桌面长按图标")
                             .font(.subheadline.bold())
-                        Text("桌面上长按「喵喵记账」图标，点「快速记一笔」")
+                        Text("桌面上长按「爱情工具箱」图标，点「快速记一笔」")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -125,7 +125,7 @@ struct QuickEntrySettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Siri 语音记账")
                             .font(.subheadline.bold())
-                        Text("直接说“嘿 Siri，喵喵记账记一笔”")
+                        Text("直接说“嘿 Siri，爱情工具箱记一笔”")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -139,7 +139,7 @@ struct QuickEntrySettingsView: View {
         .alert("快捷指令文件缺失", isPresented: $showMissingShortcut) {
             Button("知道了", role: .cancel) {}
         } message: {
-            Text("请重新安装喵喵记账后再试。")
+            Text("请重新安装爱情工具箱后再试。")
         }
     }
 

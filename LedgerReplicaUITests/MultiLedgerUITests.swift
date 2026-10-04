@@ -5,6 +5,7 @@ final class MultiLedgerUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         // 首页检查切换账本按钮
         let switchButton = app.buttons["ledger_switch_button"]
@@ -66,6 +67,7 @@ final class MultiLedgerUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         // 首页点击切换账本呼出抽屉
         let switchButton = app.buttons["ledger_switch_button"]
@@ -107,6 +109,7 @@ final class MultiLedgerUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         let switchButton = app.buttons["ledger_switch_button"]
         XCTAssertTrue(switchButton.waitForExistence(timeout: 5))

@@ -5,6 +5,7 @@ final class RecurringRuleUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset", "-ui-testing-recurring-fixture"]
         app.launch()
+        app.openBookkeepingFromToolbox()
         openRecurring(app)
         let pending = app.buttons["recurring_pending_待确认房租"]
         XCTAssertTrue(pending.waitForExistence(timeout: 5))
@@ -32,6 +33,7 @@ final class RecurringRuleUITests: XCTestCase {
         app.terminate()
         app.launchArguments = []
         app.launch()
+        app.openBookkeepingFromToolbox()
         openRecurring(app)
         XCTAssertTrue(pending.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["核对后确认入账"].exists)
@@ -42,6 +44,7 @@ final class RecurringRuleUITests: XCTestCase {
 
         app.terminate()
         app.launch()
+        app.openBookkeepingFromToolbox()
         let avatar = app.buttons["ledger_avatar_button"]
         XCTAssertTrue(avatar.waitForExistence(timeout: 5))
         app.buttons["资产"].tap()
@@ -60,6 +63,7 @@ final class RecurringRuleUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset", "-ui-testing-recurring-fixture", "-ui-testing-open-recurring"]
         app.launch()
+        app.openBookkeepingFromToolbox()
         XCTAssertTrue(app.buttons["recurring_pending_待确认房租"].waitForExistence(timeout: 10))
         app.buttons["recurring_add_button"].tap()
         let name = app.textFields["recurring_name_field"]

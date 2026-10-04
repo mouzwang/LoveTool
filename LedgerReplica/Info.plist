@@ -11,7 +11,7 @@
 		<string>_ledgerreplica._tcp</string>
 	</array>
 	<key>CFBundleDisplayName</key>
-	<string>喵喵记账</string>
+	<string>爱情工具箱</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于在同一 Wi-Fi 下与已配对的设备实时同步账本，不会上传到互联网。</string>
 	<key>CFBundleURLTypes</key>

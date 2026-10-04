@@ -3,7 +3,7 @@ import SwiftUI
 
 struct QuickExpenseIntent: AppIntent {
     static var title: LocalizedStringResource = "快捷记账"
-    static var description = IntentDescription("快速打开喵喵记账的极速记账面板，一键记录收支")
+    static var description = IntentDescription("快速打开爱情工具箱的极速记账面板，一键记录收支")
 
     static var openAppWhenRun: Bool = true
 

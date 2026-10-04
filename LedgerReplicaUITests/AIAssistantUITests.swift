@@ -5,6 +5,7 @@ final class AIAssistantUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset", "-ui-testing-ai-mock"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         // Locate and tap the AI launcher floating button on the ledger home screen
         let aiButton = app.buttons["AI 记账"].firstMatch
@@ -51,6 +52,7 @@ final class AIAssistantUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset", "-ui-testing-ai-mock"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         let aiButton = app.buttons["AI 记账"].firstMatch
         XCTAssertTrue(aiButton.waitForExistence(timeout: 5), "AI 记账浮动启动按钮应存在")

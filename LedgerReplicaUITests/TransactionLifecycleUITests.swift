@@ -5,6 +5,7 @@ final class TransactionLifecycleUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         createSavingsAccount(in: app)
         app.buttons["账本"].tap()
@@ -62,6 +63,7 @@ final class TransactionLifecycleUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         createSavingsAccount(in: app)
 
@@ -85,6 +87,7 @@ final class TransactionLifecycleUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
         app.buttons["账本"].tap()
         app.buttons["记一笔"].tap()
 
@@ -104,6 +107,7 @@ final class TransactionLifecycleUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         createSavingsAccount(in: app)
 
@@ -144,6 +148,7 @@ final class TransactionLifecycleUITests: XCTestCase {
         app.terminate()
         app.launchArguments = []
         app.launch()
+        app.openBookkeepingFromToolbox()
         XCTAssertTrue(app.descendants(matching: .any)["ledger-empty-state"].waitForExistence(timeout: 5))
     }
 
@@ -179,6 +184,7 @@ final class TransactionLifecycleUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         createSavingsAccount(in: app)
         app.buttons["账本"].tap()
@@ -242,6 +248,7 @@ final class TransactionLifecycleUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         // 1. 测量账本页面头部组件位置
         app.buttons["账本"].tap()
@@ -299,6 +306,7 @@ final class TransactionLifecycleUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         createSavingsAccount(in: app)
         app.buttons["账本"].tap()

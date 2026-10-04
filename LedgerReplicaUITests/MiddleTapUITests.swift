@@ -12,6 +12,7 @@ final class MiddleTapUITests: XCTestCase {
     func testLedgerRowMiddleTap() {
         let app = XCUIApplication()
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         ensureTestData(in: app)
 
@@ -46,6 +47,7 @@ final class MiddleTapUITests: XCTestCase {
     func testAccountPostingRowMiddleTap() {
         let app = XCUIApplication()
         app.launch()
+        app.openBookkeepingFromToolbox()
 
         ensureTestData(in: app)
 

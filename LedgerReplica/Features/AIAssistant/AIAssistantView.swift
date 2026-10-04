@@ -1129,7 +1129,7 @@ struct AIAssistantSettingsView: View {
                 }
             }
         }
-        .navigationTitle("AI 记账设置")
+        .navigationTitle("AI 模型设置")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editorTarget) { target in
             NavigationStack {

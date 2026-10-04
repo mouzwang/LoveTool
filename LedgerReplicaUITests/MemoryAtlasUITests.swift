@@ -9,7 +9,7 @@ final class MemoryAtlasUITests: XCTestCase {
         app.launchArguments = ["-ui-testing-memory-device-qa", "-ui-testing-memory-atlas-qa"] + (reset ? ["-ui-testing-memory-device-qa-reset"] : [])
         if staticBeacons { app.launchArguments.append("-ui-testing-memory-reduce-motion") }
         app.launch()
-        XCTAssertTrue(app.buttons["回忆"].waitForExistence(timeout: 30)); app.buttons["回忆"].tap()
+        XCTAssertTrue(app.buttons["回忆"].waitForExistence(timeout: 30)); app.openToolFromToolbox("回忆")
         XCTAssertTrue(app.staticTexts["memory_summary"].waitForExistence(timeout: 30))
         XCTAssertEqual(app.staticTexts["memory_summary"].label, "9 座城市 · 9 段回忆")
         return app
@@ -63,7 +63,7 @@ final class MemoryAtlasUITests: XCTestCase {
         globe.swipeLeft()
         XCTAssertNotEqual(globe.value as? String, initial)
         let rotated = globe.value as? String
-        app.buttons["资产"].tap(); app.buttons["回忆"].tap()
+        app.openToolFromToolbox("记账"); app.buttons["资产"].tap(); app.openToolFromToolbox("回忆")
         XCTAssertEqual(globe.value as? String, rotated)
         capture(app, "Perf-02-globe-after-repeated-drags")
         app.buttons["memory_fit_footprints"].tap(); waitForCities(app)
@@ -113,7 +113,7 @@ final class MemoryAtlasUITests: XCTestCase {
         capture(app, "Atlas-03-regional-zoom")
         app.buttons["memory_fit_footprints"].tap(); waitForCities(app)
         let viewport = atlas(app).value as? String
-        app.buttons["资产"].tap(); app.buttons["回忆"].tap()
+        app.openToolFromToolbox("记账"); app.buttons["资产"].tap(); app.openToolFromToolbox("回忆")
         XCTAssertEqual(atlas(app).value as? String, viewport)
         app.terminate()
         let reopened = launch(reset: false); waitForCities(reopened)
@@ -158,7 +158,7 @@ final class MemoryAtlasUITests: XCTestCase {
         #else
         continueAfterFailure = false
         let app = XCUIApplication(); app.launchArguments = []; app.launch()
-        XCTAssertTrue(app.buttons["回忆"].waitForExistence(timeout: 30)); app.buttons["回忆"].tap()
+        XCTAssertTrue(app.buttons["回忆"].waitForExistence(timeout: 30)); app.openToolFromToolbox("回忆")
         XCTAssertTrue(app.staticTexts["memory_summary"].waitForExistence(timeout: 15))
         let summary = app.staticTexts["memory_summary"].label
         app.buttons["memory_fit_footprints"].tap()
