@@ -89,6 +89,7 @@ enum ImportWithdrawal {
               ["suishouji.xlsx.v1", "suishouji.xlsx.v2"].contains(receipt.format), receipt.statusRaw == "complete" else {
             throw SuishoujiError.message("此导入记录不支持撤回，或已撤回。")
         }
+        // Preserve the old structural-migration safety marker without shipping its personal rules.
         guard !receipt.verificationSummary.contains("ledger-split-v1:whole-import-withdrawal-disabled") else {
             throw SuishoujiError.message("账本已完成结构拆分，不能再按原导入批次整批撤回；请使用迁移前备份恢复。")
         }

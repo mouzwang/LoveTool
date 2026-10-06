@@ -437,7 +437,6 @@ final class TransactionWriterTests: XCTestCase {
         XCTAssertEqual(account.currentBalanceMinor, 10_000)
     }
 
-
     func testZeroAmountEntryAllowedAndUpdatesBalances() throws {
         let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
         let container = try ModelContainer(for: Schema(versionedSchema: LedgerSchemaV4.self), configurations: configuration)

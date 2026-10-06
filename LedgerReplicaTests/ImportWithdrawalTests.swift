@@ -149,4 +149,20 @@ final class ImportWithdrawalTests: XCTestCase {
         try await ImportWithdrawal.withdraw(p, container: c)
         XCTAssertEqual(try ModelContext(c).fetchCount(FetchDescriptor<LedgerEntry>()), 0)
     }
+    func testRetiredStructuralMigrationMarkerStillBlocksBatchWithdrawal() async throws {
+        let (container, _, _) = try await imported()
+        let context = ModelContext(container)
+        let receipt = try XCTUnwrap(context.fetch(FetchDescriptor<ImportReceipt>()).first)
+        receipt.verificationSummary += " ledger-split-v1:whole-import-withdrawal-disabled"
+        try context.save()
+        do {
+            _ = try await ImportWithdrawal.preview(receiptID: receipt.id, container: container)
+            XCTFail("历史结构变更安全标记必须继续阻止整批撤回")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("不能再"))
+        }
+        XCTAssertEqual(try ModelContext(container).fetchCount(FetchDescriptor<LedgerEntry>()), 6)
+        XCTAssertEqual(try ModelContext(container).fetch(FetchDescriptor<ImportReceipt>()).first?.statusRaw, "complete")
+    }
+
 }

@@ -9,18 +9,18 @@ enum AppBootstrapper {
     private static let accountGroupRepairKey = "icost.account-groups.v2"
     private static let expenseIncomeColorsRepairKey = "icost.expense-income-colors.v1"
 
-    static func prepare(in container: ModelContainer) async {
+    static func prepare(in container: ModelContainer, importPendingArchives: Bool = true) async {
         await Task.detached(priority: .userInitiated) {
             let context = ModelContext(container)
             context.autosaveEnabled = false
-            prepareSynchronously(in: context)
+            prepareSynchronously(in: context, importPendingArchives: importPendingArchives)
         }.value
     }
 
-    private static func prepareSynchronously(in context: ModelContext) {
+    private static func prepareSynchronously(in context: ModelContext, importPendingArchives: Bool) {
         do {
             let isUITestingReset = ProcessInfo.processInfo.arguments.contains("-ui-testing-reset")
-            if !isUITestingReset {
+            if importPendingArchives && !isUITestingReset {
                 switch try ICostMigrationImporter.importPendingArchive(in: context) {
                 case .imported, .alreadyImported:
                     try repairImportedAccountStatusSemanticsIfNeeded(in: context)
@@ -37,11 +37,7 @@ enum AppBootstrapper {
 
             var ledgerDescriptor = FetchDescriptor<Ledger>()
             ledgerDescriptor.fetchLimit = 1
-            if let existingLedger = try context.fetch(ledgerDescriptor).first {
-                #if DEBUG
-                if ProcessInfo.processInfo.arguments.contains("-ui-testing-ledger-split-fixture") {
-                }
-                #endif
+            if try context.fetch(ledgerDescriptor).first != nil {
                 try repairImportedAccountStatusSemanticsIfNeeded(in: context)
                 try repairTransactionIntegrityIfNeeded(in: context)
                 try repairLegacyDiscountsIfNeeded(in: context)
@@ -121,8 +117,6 @@ enum AppBootstrapper {
             try context.save()
 
             #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-ui-testing-ledger-split-fixture") {
-            }
             if ProcessInfo.processInfo.arguments.contains("-ui-testing-performance-fixture") {
                 try seedPerformanceFixture(in: context, ledger: ledger)
             }
@@ -143,7 +137,6 @@ enum AppBootstrapper {
     }
 
     #if DEBUG
-
     private static func seedPerformanceFixture(in context: ModelContext, ledger: Ledger) throws {
         let accounts: [Account] = (0..<60).map { index in
             let account = Account(

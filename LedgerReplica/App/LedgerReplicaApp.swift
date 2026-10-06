@@ -47,6 +47,15 @@ struct LedgerReplicaApp: App {
         _syncEngine = State(initialValue: SyncEngine(container: container))
     }
 
+    private var allowsAutomaticSync: Bool {
+        #if DEBUG
+        // Reset-based UI fixtures must not exchange data with other running simulators.
+        return !ProcessInfo.processInfo.arguments.contains("-ui-testing-reset")
+        #else
+        return true
+        #endif
+    }
+
     private static func resetPersistentStoreForUITesting() throws {
         UserDefaults.standard.removeObject(forKey: "icost.change-journal-backfill.v2")
         QuickEntryPreferences.defaultLedgerID = nil
@@ -56,7 +65,8 @@ struct LedgerReplicaApp: App {
         guard let applicationSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             return
         }
-        let storeURL = applicationSupport.appendingPathComponent("default.store")
+        // Resolve SwiftData's configured URL; App Group entitlements can affect its default.
+        let storeURL = ModelConfiguration(schema: Schema(versionedSchema: LedgerSchemaV4.self)).url
         for suffix in ["", "-wal", "-shm"] {
             let url = URL(fileURLWithPath: storeURL.path + suffix)
             if fileManager.fileExists(atPath: url.path) {
@@ -109,9 +119,7 @@ struct LedgerReplicaApp: App {
                     catalog.refresh(from: modelContainer.mainContext)
                     catalog.prewarmSymbols()
                     Task { await TransactionMetadataStore.prepareRefundIndex() }
-                    if !ProcessInfo.processInfo.arguments.contains("-ui-testing-ledger-split-fixture") {
-                        syncEngine.startAutoSync()
-                    }
+                    if allowsAutomaticSync { syncEngine.startAutoSync() }
                     Task.detached(priority: .utility) {
                         await GlobalSearchEngine.shared.buildIndexIfNeeded(container: modelContainer)
                     }
@@ -122,9 +130,7 @@ struct LedgerReplicaApp: App {
                 .environment(quickEntryRouter)
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
-                        if !ProcessInfo.processInfo.arguments.contains("-ui-testing-ledger-split-fixture") {
-                            syncEngine.startAutoSync()
-                        }
+                        if allowsAutomaticSync { syncEngine.startAutoSync() }
                     } else if phase == .background {
                         syncEngine.enterBackground()
                     }
