@@ -2,9 +2,12 @@ import Foundation
 import NaturalLanguage
 
 @MainActor protocol GrowthModelClient {
+    var configured: Bool { get }
     func complete(system: String, user: String, onText: @escaping @MainActor (String) -> Void) async throws -> String
 }
+extension GrowthModelClient { var configured: Bool { true } }
 @MainActor struct GrowthLiveClient: GrowthModelClient {
+    var configured: Bool { AIAssistantConfiguration.load().isConfigured }
     func complete(system: String, user: String, onText: @escaping @MainActor (String) -> Void) async throws -> String {
         let result = try await AILLMClient(configuration: .load()).stream(messages: [.system(system), .user(user)], tools: []) { delta in
             if case .content(let text) = delta { await onText(text) }
@@ -165,6 +168,9 @@ private actor GrowthLexicalIndex {
     func complete(system: String, user: String, onText: @escaping @MainActor (String) -> Void) async throws -> String {
         try await Task.sleep(for: .milliseconds(150))
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-growth-network-error") { throw URLError(.notConnectedToInternet) }
+        if system.contains("快捷回答格式") {
+            return "{\"answer\":\"相关经历\\n先确认需求。[S1]\\n当前异同\\n请补充背景。\\n建议步骤\\n先冷静再沟通。\\n需要避免的坑\\n避免直接套用经历。\",\"points\":[\"先冷静，再确认双方的需求\",\"约定恢复沟通的时间\",\"表达感受，避免指责\"],\"needsClarification\":false}"
+        }
         if system.contains("只输出JSON") {
             let regex = try! NSRegularExpression(pattern: "[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
             let ids = regex.matches(in: user, range: NSRange(user.startIndex..., in: user)).compactMap { Range($0.range, in: user).map { String(user[$0]) } }

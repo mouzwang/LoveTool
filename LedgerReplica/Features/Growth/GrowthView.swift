@@ -16,6 +16,9 @@ struct GrowthRootView: View {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-ui-testing-growth-reset") {
                 let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Growth")
+                GrowthRuntime.resetForTesting()
+                GrowthWidgetSnapshotStore.shared.clear()
+                GrowthWidgetSnapshotStore.shared.hidden = false
                 if FileManager.default.fileExists(atPath: root.path) { try FileManager.default.removeItem(at: root) }
                 UserDefaults.standard.removeObject(forKey: "growth.online-consent.v1")
             }
@@ -28,13 +31,7 @@ struct GrowthRootView: View {
                 try Data("# 长文经验\n".utf8).write(to: directory.appendingPathComponent("成长Markdown.md"), options: .atomic)
             }
             #endif
-            let store = try GrowthStore()
-            #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-ui-testing-growth-mock") { service = GrowthChatService(store: store, client: GrowthMockClient()) }
-            else { service = GrowthChatService(store: store) }
-            #else
-            service = GrowthChatService(store: store)
-            #endif
+            service = try GrowthRuntime.service()
             service?.resumeIndexing(); failure = nil
         } catch { failure = error.localizedDescription }
     }
@@ -60,6 +57,8 @@ struct GrowthChatView: View {
     @State private var library = false
     @State private var history = false
     @State private var settings = false
+    @State private var shortcuts = false
+    @State private var route = GrowthRoute.shared
     @State private var privacy = false
     @State private var reference: GrowthReference?
     @State private var draft: GrowthDraft?
@@ -152,6 +151,7 @@ struct GrowthChatView: View {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { library = true } label: { Image(systemName: "books.vertical") }.accessibilityLabel("经验库")
                     Button { history = true } label: { Image(systemName: "clock") }.accessibilityLabel("历史对话")
+                    Button { shortcuts = true } label: { Image(systemName: "mic.circle") }.accessibilityLabel("语音快捷入口")
                     Button { settings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("模型设置")
                 }
             }
@@ -160,6 +160,7 @@ struct GrowthChatView: View {
                 NavigationStack { AIAssistantSettingsView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { settings = false } } } }
             }
             .sheet(isPresented: $history) { historyView }
+            .sheet(isPresented: $shortcuts) { GrowthShortcutSettingsView() }
             .sheet(item: $reference) { ref in
                 NavigationStack { ScrollView { VStack(alignment: .leading, spacing: 18) {
                     Text(service.store.referenceStatus(ref)).font(.caption).foregroundStyle(.secondary)
@@ -176,6 +177,16 @@ struct GrowthChatView: View {
                 Button("暂不开启", role: .cancel) {}
             } message: { Text("原文保存在手机。整理时，原文分段会发送给当前模型服务商；问答时会发送问题、必要对话、摘要及召回片段。你可以随时在经验库关闭。未启用时仍可导入和本地搜索。") }
         }
+        .onChange(of: route.revision, initial: true) { _, _ in applyRoute() }
+        .onChange(of: service.busy) { _, busy in if !busy { applyRoute() } }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { try? service.store.reload(); applyRoute() } }
+    }
+    @Environment(\.scenePhase) private var scenePhase
+    private func applyRoute() {
+        guard let id = route.conversationID, !service.busy else { return }
+        guard service.store.conversations.contains(where: { $0.id == id }) else { service.error = "这条历史对话已删除。"; route.conversationID = nil; return }
+        shortcuts = false; history = false; library = false; settings = false
+        service.conversationID = id; route.conversationID = nil
     }
     @ViewBuilder
     private func messageBubble(_ message: GrowthMessage) -> some View {

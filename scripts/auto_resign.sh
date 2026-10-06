@@ -213,26 +213,33 @@ if [[ ! -d "$PROJECT_PATH" ]]; then
     exit 1
 fi
 
-cached_profile_path=""
-cached_profile_backup=""
-if (( remaining_seconds <= RENEW_BEFORE_SECONDS )) && \
-    /bin/echo "$known_profile_uuid" | /usr/bin/grep -Eq '^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$'; then
-    cached_profile_path="$PROFILE_CACHE_DIR/$known_profile_uuid.mobileprovision"
-    if [[ -f "$cached_profile_path" ]]; then
-        /bin/mkdir -p "$STATE_DIR/StaleProfiles"
-        cached_profile_backup="$STATE_DIR/StaleProfiles/$known_profile_uuid.$now_epoch.mobileprovision"
-        if ! /bin/mv "$cached_profile_path" "$cached_profile_backup"; then
-            record_failure "无法暂存即将到期的 Xcode 描述文件，已停止续签。"
-            exit 1
+cached_profile_paths=()
+cached_profile_backups=()
+if (( remaining_seconds <= RENEW_BEFORE_SECONDS )); then
+    for stale_uuid in "$known_profile_uuid" "$(state_value widget_profile_uuid 2>/dev/null || true)"; do
+        if ! /bin/echo "$stale_uuid" | /usr/bin/grep -Eq '^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$'; then continue; fi
+        stale_path="$PROFILE_CACHE_DIR/$stale_uuid.mobileprovision"
+        if [[ -f "$stale_path" ]]; then
+            /bin/mkdir -p "$STATE_DIR/StaleProfiles"
+            stale_backup="$STATE_DIR/StaleProfiles/$stale_uuid.$now_epoch.mobileprovision"
+            if ! /bin/mv "$stale_path" "$stale_backup"; then
+                record_failure "无法暂存即将到期的 Xcode 描述文件，已停止续签。"
+                exit 1
+            fi
+            cached_profile_paths+=("$stale_path")
+            cached_profile_backups+=("$stale_backup")
+            log "Moved an expiring app/widget cached profile aside so Xcode can request a fresh one."
         fi
-        log "Moved the expiring cached profile aside so Xcode can request a fresh one."
-    fi
+    done
 fi
 
 restore_cached_profile() {
-    if [[ -n "$cached_profile_backup" && -f "$cached_profile_backup" && ! -e "$cached_profile_path" ]]; then
-        /bin/mv "$cached_profile_backup" "$cached_profile_path" || true
-    fi
+    local profile_index
+    for ((profile_index = 1; profile_index <= ${#cached_profile_paths}; profile_index++)); do
+        if [[ -f "${cached_profile_backups[$profile_index]}" && ! -e "${cached_profile_paths[$profile_index]}" ]]; then
+            /bin/mv "${cached_profile_backups[$profile_index]}" "${cached_profile_paths[$profile_index]}" || true
+        fi
+    done
 }
 
 build_actions=(build)
@@ -299,6 +306,33 @@ if ! /usr/bin/codesign --verify --deep --strict "$APP_PATH" >/dev/null 2>&1; the
     exit 1
 fi
 
+widget_min_expiry="$profile_now_epoch"
+if (( remaining_seconds <= RENEW_BEFORE_SECONDS )); then
+    widget_min_expiry=$((profile_now_epoch + RENEW_BEFORE_SECONDS))
+fi
+if ! /usr/bin/python3 "$SCRIPT_DIR/verify_growth_signing.py" --app "$APP_PATH" --team "$TEAM_ID" --device "$DEVICE_ID" --min-expiry-epoch "$widget_min_expiry"; then
+    restore_cached_profile
+    record_failure "桌面组件签名、共享容器或有效期校验失败，已停止安装。"
+    exit 1
+fi
+if ! /usr/bin/security cms -D -i "$APP_PATH/PlugIns/GrowthWidget.appex/embedded.mobileprovision" >"$profile_plist" 2>/dev/null; then
+    restore_cached_profile
+    record_failure "无法读取桌面组件描述文件，已停止安装。"
+    exit 1
+fi
+widget_profile_uuid="$(/usr/bin/plutil -extract UUID raw -o - "$profile_plist")"
+widget_expiry_raw="$(/usr/bin/plutil -extract ExpirationDate raw -o - "$profile_plist")"
+widget_expiry_epoch="$(/bin/date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$widget_expiry_raw" '+%s' 2>/dev/null || true)"
+if ! is_unsigned_integer "$widget_expiry_epoch"; then
+    restore_cached_profile
+    record_failure "桌面组件有效期解析失败，已停止安装。"
+    exit 1
+fi
+# Renew before either embedded profile expires, including when the widget expires first.
+if (( widget_expiry_epoch < profile_expiry_epoch )); then
+    profile_expiry_epoch="$widget_expiry_epoch"
+fi
+
 log "Installing the renewed app over the existing bundle without uninstalling it."
 if ! /usr/bin/xcrun devicectl device install app \
     --device "$DEVICE_ID" \
@@ -319,6 +353,7 @@ fi
 success_epoch="$(/bin/date +%s)"
 state_tmp="$(/usr/bin/mktemp "$STATE_DIR/state.XXXXXX")"
 {
+    /bin/echo "widget_profile_uuid=$widget_profile_uuid"
     /bin/echo "last_success_epoch=$success_epoch"
     /bin/echo "expiry_epoch=$profile_expiry_epoch"
     /bin/echo "profile_uuid=$profile_uuid"
@@ -330,4 +365,4 @@ state_tmp="$(/usr/bin/mktemp "$STATE_DIR/state.XXXXXX")"
 
 expiry_display="$(/bin/date -r "$profile_expiry_epoch" '+%m月%d日 %H:%M')"
 log "Renewal succeeded. New signing expiration: $(format_epoch "$profile_expiry_epoch")"
-notify_user "喵喵记账已自动续签" "已覆盖安装且保留原数据，新签名有效到 $expiry_display。"
+notify_user "爱情工具箱已自动续签" "已覆盖安装且保留原数据，新签名有效到 $expiry_display。"

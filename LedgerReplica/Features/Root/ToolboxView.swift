@@ -11,6 +11,7 @@ struct RootView: View {
     @State private var loaded = Set<ToolboxTool>()
     @Environment(QuickEntryRouter.self) private var quickRouter
     @State private var recurringRouter = RecurringNotificationRouter.shared
+    @State private var growthRoute = GrowthRoute.shared
     @State private var dragOffset: CGFloat = 0
     @State private var isDraggingBack = false
 
@@ -102,6 +103,7 @@ struct RootView: View {
                     }
             )
         }
+        .onChange(of: growthRoute.revision, initial: true) { _, _ in if growthRoute.conversationID != nil { open(.growth) } }
         .onChange(of: quickRouter.showQuickEntry, initial: true) { _, show in if show { open(.ledger) } }
         .onChange(of: recurringRouter.showsRules, initial: true) { _, show in if show { open(.ledger) } }
     }

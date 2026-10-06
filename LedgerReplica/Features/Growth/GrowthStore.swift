@@ -4,15 +4,18 @@ import CryptoKit
 import CoreFoundation
 
 @MainActor @Observable final class GrowthStore {
+    let directory: URL
     let container: ModelContainer
     private let context: ModelContext
     private(set) var experiences: [GrowthExperience] = []
     private(set) var conversations: [GrowthConversation] = []
     private(set) var messages: [GrowthMessage] = []
+    var widgetSnapshots: GrowthWidgetSnapshotStore = .shared
     var beforeSave: (() throws -> Void)?
 
     init(root: URL? = nil, inMemory: Bool = false) throws {
         let directory = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Growth")
+        self.directory = directory
         if !inMemory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         let schema = Schema(versionedSchema: GrowthSchemaV1.self)
         let config = inMemory ? ModelConfiguration(schema: schema, isStoredInMemoryOnly: true) : ModelConfiguration("Growth", schema: schema, url: directory.appendingPathComponent("growth.store"), cloudKitDatabase: .none)
@@ -57,6 +60,7 @@ import CoreFoundation
     func deleteConversation(_ item: GrowthConversation) throws {
         for message in messages where message.conversationID == item.id { context.delete(message) }
         context.delete(item); try commit()
+        widgetSnapshots.clear(conversationID: item.id)
     }
     func addMessage(conversation: GrowthConversation, role: String, text: String, state: String = "完成") throws -> GrowthMessage {
         let item = GrowthMessage(conversationID: conversation.id, role: role, text: text, state: state)

@@ -132,6 +132,7 @@ struct LedgerReplicaApp: App {
                 .onOpenURL { url in
                     print("DEBUG_QUICK_ENTRY: onOpenURL called with \(url.absoluteString), scheme: \(url.scheme ?? "nil"), host: \(url.host ?? "nil")")
                     guard url.scheme == "ledgerreplica" else { return }
+                    if url.host == "growth" { GrowthRoute.shared.open(url) }
                     if url.host == "quick-entry" {
                         print("DEBUG_QUICK_ENTRY: triggering quickEntryRouter")
                         quickEntryRouter.trigger()

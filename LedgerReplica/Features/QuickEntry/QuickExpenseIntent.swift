@@ -19,6 +19,12 @@ struct QuickExpenseIntent: AppIntent {
 struct LedgerShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
+            intent: AskGrowthIntent(),
+            phrases: ["用\(.applicationName)问问过去的我", "\(.applicationName)成长提问"],
+            shortTitle: "问问过去的我",
+            systemImageName: "leaf.fill"
+        )
+        AppShortcut(
             intent: QuickExpenseIntent(),
             phrases: [
                 "用\(.applicationName)快速记一笔",

@@ -18,6 +18,18 @@ targets:
       - path: LedgerReplica/Resources/MemoryAssets
       - path: LedgerReplica/CategoryAssets
       - path: LedgerReplica/Resources/双击自动记账.shortcut
+      - path: LedgerReplica/Resources/问问过去的我.shortcut
+      - path: LedgerReplica/Resources/成长快捷验收.shortcut
+    dependencies:
+      - target: GrowthWidget
+    attributes:
+      SystemCapabilities:
+        com.apple.ApplicationGroups.iOS:
+          enabled: 1
+    entitlements:
+      path: LedgerReplica/LedgerReplica.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.yusir.ledgerreplica.growth]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yusir.ledgerreplica
@@ -66,3 +78,37 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.yusir.ledgerreplica.uitests
         GENERATE_INFOPLIST_FILE: true
         TEST_TARGET_NAME: LedgerReplica
+  GrowthWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: GrowthWidget
+      - path: LedgerReplica/SharedGrowth
+      - path: LedgerReplica/DesignSystem/AppTheme.swift
+    attributes:
+      SystemCapabilities:
+        com.apple.ApplicationGroups.iOS:
+          enabled: 1
+    entitlements:
+      path: GrowthWidget/GrowthWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.yusir.ledgerreplica.growth]
+    info:
+      path: GrowthWidget/Info.plist
+      properties:
+        CFBundleDisplayName: 改进自己
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yusir.ledgerreplica.growthwidget
+        PRODUCT_NAME: GrowthWidget
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: KXXSZPWFTF
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: 0.1.0
