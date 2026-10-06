@@ -21,6 +21,21 @@
 
 ---
 
+### [2026-10-06] 获授权的 Git 历史隐私清理
+* **变更类型**：Privacy / Repository Maintenance / Docs
+* **变动范围**：Git `main` 历史与对应远端引用；历史 `README.md`、`AGENTS.md`、`docs/{ARCHITECTURE,CHANGELOG,ledger-split-and-optimization-execution-plan}.md`，历史私人迁移模块与测试、启动修复、账户别名、真实文件测试、工程引用及相关提交说明；根目录与工程副本架构/变更记录。
+* **核心内容与设计决策**：
+  1. 用户明确授权历史重写和强制推送。先在仓库外保存完整本地 bundle，再在独立镜像使用官方 git-filter-repo v2.47.0 准备与验证清理。私有词表、映射、脚本、旧备份和支持工单材料均不提交。
+  2. 删除个人迁移模块/视图及对应测试的全部历史版本；从其余历史源码移除私人启动修复、图标/分类别名和真实账单测试，合成账本示例改用中性名称。历史含私人信息的文档版本替换为明确的脱敏说明；最新已清理文档完整保留。涉及私人调整的提交说明已脱敏。
+  3. 保留原有30个开发提交的顺序、作者及作者/提交者日期；提交哈希发生变化。本地重写后的最新文件树与此前通过验收的版本完全一致，本轮额外提交仅更新文档，不改变当前应用代码、Schema或数据库。
+  4. 远端只发现 main，无标签/PR引用；按精确旧远端值使用 force-with-lease 更新 main，避免覆盖清理期间其他人新提交。同步当前本地检出，移除旧引用及旧对象以防再次推入；原始备份仅在仓库外本机保留。
+  5. 分支历史清理不保证 GitHub 旧 SHA 缓存、他人克隆或 fork 消失。已准备 GitHub Support 清理请求草稿，未发送外部消息；服务端 GC/缓存清理仍需 GitHub 支持处理。其他旧克隆应重新克隆或按官方流程清理，不能合并回旧历史。
+* **架构与功能同步说明**：架构4.17记录历史清理方法、引用与备份边界、缓存限制及重新克隆要求；根目录与工程副本文档同步。
+* **验证结果**：
+  - 重写前后30条提交逐条核验作者/提交者和日期一致；git fsck完整检查通过。30条历史提交的可达文本对象、提交说明及路径扫描，私人标识/自动修复/真实文件路径无残留命中，4个退役模块与测试路径在全部历史中均不存在。历史不存在仅旧版本保留的数据文件或额外截图。
+  - 重写最新树的 Git tree ID 与此前已验收树完全一致；文档记录以外当前代码无差异。因此沿用本日142项单元、7条UI全部通过及真实截图自检结果，本轮没有重复执行应用测试。
+  - 本地镜像、审计与提交映射在 `work/privacy-history-20261006/`（工程仓库之外）；差异空白检查与文档镜像校验通过。远端实际更新与全新克隆复核结果由本机审计日志保留，不包含私人原文。
+
 ### [2026-10-06] 仓库隐私清理与一次性个人迁移退役
 * **变更类型**：Bugfix / Privacy / Refactor / Test / Docs
 * **变动范围**：`README.md`、根目录及工程副本 `AGENTS.md`、`docs/{ARCHITECTURE,CHANGELOG,ledger-split-and-optimization-execution-plan}.md`；根目录旧归档进度文档；`App/{AppBootstrapper,LedgerReplicaApp}.swift`、`Domain/LedgerEnums.swift`、`Features/Accounts/AccountCreationFlowView.swift`、`Features/Settings/SettingsView.swift`、`Migration/ImportWithdrawal.swift`、`LedgerReplica.xcodeproj/project.pbxproj`；移除 `LedgerSplitMigration.swift`、`LedgerSplitMigrationView.swift` 和对应单元/UI测试；新增 `BootstrapPrivacyTests.swift`、`PrivacyUITests.swift`，更新 `ImportWithdrawalTests.swift`、`MultiLedgerTests.swift`、`SuishoujiImporterTests.swift`、`TransactionWriterTests.swift`。
@@ -40,7 +55,7 @@
 ### [2026-10-06] 语音快捷指令与成长组件 Git 交付
 * **变更类型**：Release / Docs
 * **变动范围**：本轮全部待提交的成长快捷问答、SharedGrowth、GrowthWidget、App／工具箱深链接、工程生成配置、签名续签脚本、快捷资源与测试文件，以及根目录／工程副本 `docs/{ARCHITECTURE,CHANGELOG}.md`；具体功能文件清单见2026-10-05对应记录。
-* **核心内容与设计决策**：按用户要求将现有工作区改动统一提交并推送至 `mouzwang/MeowLedger` 的 `main`；新提交使用 `mouzwang <mouzwang@qq.com>`。本地已有 `ab546e1` 随本轮推送，保留其原提交作者，不重写既有历史。此条记录不新增应用逻辑或改动数据库。
+* **核心内容与设计决策**：按用户要求将现有工作区改动统一提交并推送至 `mouzwang/MeowLedger` 的 `main`；新提交使用 `mouzwang <mouzwang@qq.com>`。此前已有的本地提交随本轮推送，保留其原提交作者，不重写既有历史。此条记录不新增应用逻辑或改动数据库。
 * **架构与功能同步说明**：架构1.3补充本轮 Git 交付范围，根目录／工程副本文档保持一致。
 * **验证结果**：沿用2026-10-05已归档的149个不同单元用例、7条UI流程及真机10条快捷单元通过记录，本次不重复宣称执行测试。真机系统快捷／听写／组件刷新UI验收限制仍保留。提交前核验个人身份、差异无空白错误、脚本语法及文档镜像一致；推送后以远端 `refs/heads/main` 与本地 HEAD 一致作为上传成功检查。
 
