@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftData
 import SwiftUI
 import Observation
@@ -47,40 +48,29 @@ enum TransactionQuickAction: String, Identifiable {
 }
 
 enum TransactionMetadataStore {
-    private static let directoryName = "LedgerMetadata"
+    private static let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("LedgerMetadata", isDirectory: true)
     private static let recordsDirectoryName = "Records"
     private static let legacyMetadataFileName = "transactions.json"
     private static let tagsFileName = "tags.json"
-    private static let cachedImportedTags = [
-        "52B7F5D0-9C15-4526-82ED-9B5D0C4E333C": "标签1",
-        "FFF1B104-DA52-4841-8AE6-5F88A470B874": "标签2",
-        "FB0477AF-6681-4B75-8BD1-74A5E91867A7": "年节生日",
-        "D1DC84F5-D331-4FDC-8B98-B815A2919CF4": "九江旅游",
-        "6789CA44-E9B9-4C48-8E0E-B60D8CE2D09A": "云南旅游",
-        "AADFA940-9957-4043-9354-E3A3718DF925": "人情往来",
-        "DE4A1CBB-1144-4F48-BA91-7D4C92645243": "爷奶祝寿",
-        "26943E74-3683-486D-BB7E-CDCFC58CC25F": "度蜜月",
-        "F2B2A2ED-35E8-4428-8828-CD1F30926C38": "回门宴-报销",
-        "D04AFF89-BB61-46D2-9877-AD09688CCA0E": "回门宴-自费",
-        "6E8A4952-E07A-4448-BD57-C9D1952BD840": "婚礼-自费",
-        "6DB948F2-79F6-4945-AAFA-9CA959FE9A71": "婚礼-报销",
-        "2703E4FD-BA3D-416E-86EC-D124C845512B": "买房",
-        "B94CEEC7-902A-4659-A230-C695A9286E78": "安昌旅游",
-        "96EFF76F-CAA4-4B52-B212-6A781916FFC6": "扬州旅游",
-        "0FAF8584-C9FF-42B8-B0E3-C8A0854D09E0": "三亚购物"
-    ]
+    private static let lock = NSRecursiveLock()
+    private static var records: [UUID: TransactionMetadata?] = [:]
+    private static var legacyRecords: [String: TransactionMetadata]?
+    private static var importedTagMap: [String: String]?
     static let refundIndexDidChange = Notification.Name("TransactionMetadataStore.refundIndexDidChange")
-    private static let refundIndexLock = NSLock()
-    private static let refundIndexBuildLock = NSLock()
     private static var refundIndex: [UUID: Int64]?
-    private static var refundIndexGeneration: UInt64 = 0
+    private static var refundMetadataByRecord: [UUID: TransactionMetadata] = [:]
 
     static func load(for entry: LedgerEntry) -> TransactionMetadata {
         if let pending = TransactionMetadataJournal.metadata(for: entry) { return pending }
         if let stored = load(for: entry.id) { return stored }
-        var imported = TransactionMetadata()
-        imported.tags = importedTagNames(from: entry.tagSourceIdentifiersJSON)
-        return imported
+        return importedMetadata(for: entry, importedTags: localImportedTags())
+    }
+
+    static func load(for entry: LedgerEntry, importedTags: [String: String]) -> TransactionMetadata {
+        if let pending = TransactionMetadataJournal.metadata(for: entry) { return pending }
+        if let stored = load(for: entry.id) { return stored }
+        return importedMetadata(for: entry, importedTags: importedTags)
     }
 
     static func load(for entryID: UUID) -> TransactionMetadata? {
@@ -88,59 +78,76 @@ enum TransactionMetadataStore {
     }
 
     static func loadStored(for entryID: UUID) -> TransactionMetadata? {
-        let url = try? metadataURL(for: entryID)
-        if let url, FileManager.default.fileExists(atPath: url.path) {
-            return try? read(TransactionMetadata.self, from: url)
+        lock.withLock {
+            if let cached = records[entryID] { return cached }
+            let loaded: TransactionMetadata?
+            if let url = try? metadataURL(for: entryID), FileManager.default.fileExists(atPath: url.path) {
+                loaded = try? read(TransactionMetadata.self, from: url)
+            } else {
+                loaded = loadLegacyMetadata()[entryID.uuidString]
+            }
+            records[entryID] = .some(loaded)
+            return loaded
         }
-        return loadLegacyMetadata(for: entryID)
     }
 
     @discardableResult
     static func save(_ metadata: TransactionMetadata, for entryID: UUID) throws -> TransactionMetadata {
-        let previous = loadStored(for: entryID)
-        var normalized = metadata
-        let stagedPaths = metadata.imagePaths.filter { $0.hasPrefix("Temporary/") }
-        var copiedPaths: [String] = []
-        do {
-            normalized.imagePaths = try normalized.imagePaths.map { path in
-                let persisted = try persistImage(at: path, for: entryID)
-                if path.hasPrefix("Temporary/") { copiedPaths.append(persisted) }
-                return persisted
-            }
-            try write(normalized, to: metadataURL(for: entryID))
-        } catch {
-            copiedPaths.forEach(removeImage)
-            throw error
-        }
-        stagedPaths.forEach(removeImage)
-        try? saveKnownTags(normalized.tags)
+        try TransactionMetadataJournal.synchronized {
+            let (previous, normalized) = try lock.withLock {
+                let previous = loadStored(for: entryID)
+                var normalized = metadata
+                let stagedPaths = metadata.imagePaths.filter { $0.hasPrefix("Temporary/") }
+                var copiedPaths: [String] = []
+                do {
+                    normalized.imagePaths = try normalized.imagePaths.map { path in
+                        let persisted = try persistImage(at: path, for: entryID)
+                        if path.hasPrefix("Temporary/") { copiedPaths.append(persisted) }
+                        return persisted
+                    }
+                    try write(normalized, to: metadataURL(for: entryID))
+                } catch {
+                    copiedPaths.forEach(removeImage)
+                    throw error
+                }
+                records[entryID] = .some(normalized)
+                stagedPaths.forEach(removeImage)
+                try? saveKnownTags(normalized.tags)
 
-        let retained = Set(normalized.imagePaths)
-        for path in previous?.imagePaths ?? [] where !retained.contains(path) {
-            removeImage(at: path)
+                let retained = Set(normalized.imagePaths)
+                for path in previous?.imagePaths ?? [] where !retained.contains(path) {
+                    removeImage(at: path)
+                }
+                return (previous, normalized)
+            }
+            updateRefundIndex(entryID: entryID, previous: previous, current: normalized)
+            return normalized
         }
-        updateRefundIndex(previous: previous, current: normalized)
-        return normalized
     }
 
     static func delete(for entryID: UUID) throws {
-        let removed = loadStored(for: entryID)
-        let legacyURL = try baseDirectory().appendingPathComponent(legacyMetadataFileName)
-        if FileManager.default.fileExists(atPath: legacyURL.path) {
-            var legacy = try read([String: TransactionMetadata].self, from: legacyURL)
-            legacy.removeValue(forKey: entryID.uuidString)
-            try write(legacy, to: legacyURL)
+        try TransactionMetadataJournal.synchronized {
+            let previous = try lock.withLock {
+                let removed = loadStored(for: entryID)
+                var legacy = loadLegacyMetadata()
+                if legacy.removeValue(forKey: entryID.uuidString) != nil {
+                    try write(legacy, to: baseDirectory().appendingPathComponent(legacyMetadataFileName))
+                    legacyRecords = legacy
+                }
+                defer { records.removeValue(forKey: entryID) }
+                let metadataURL = try metadataURL(for: entryID)
+                if FileManager.default.fileExists(atPath: metadataURL.path) {
+                    try FileManager.default.removeItem(at: metadataURL)
+                }
+                removed?.imagePaths.forEach(removeImage)
+                let directory = try baseDirectory()
+                    .appendingPathComponent("Attachments", isDirectory: true)
+                    .appendingPathComponent(entryID.uuidString, isDirectory: true)
+                try? FileManager.default.removeItem(at: directory)
+                return removed
+            }
+            updateRefundIndex(entryID: entryID, previous: previous, current: nil)
         }
-        let metadataURL = try metadataURL(for: entryID)
-        if FileManager.default.fileExists(atPath: metadataURL.path) {
-            try FileManager.default.removeItem(at: metadataURL)
-        }
-        removed?.imagePaths.forEach(removeImage)
-        let directory = try baseDirectory()
-            .appendingPathComponent("Attachments", isDirectory: true)
-            .appendingPathComponent(entryID.uuidString, isDirectory: true)
-        try? FileManager.default.removeItem(at: directory)
-        updateRefundIndex(previous: removed, current: nil)
     }
 
     static func stageImage(_ data: Data) throws -> String {
@@ -160,98 +167,104 @@ enum TransactionMetadataStore {
     }
 
     static func removeImage(at relativePath: String) {
+        TransactionAttachmentThumbnailCache.remove(for: relativePath)
         guard let url = try? url(for: relativePath) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 
     static func availableTags() -> [String] {
-        let custom: [String] = (try? read([String].self, from: tagsURL())) ?? []
-        return Array(Set(cachedImportedTags.values).union(custom))
-            .filter { !$0.isEmpty }
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-    }
-
-    private static func buildRefundIndex(pendingRecords: [TransactionMetadataJournal.Record]) -> [UUID: Int64] {
-        var map: [UUID: Int64] = [:]
-        let recordsDirectory = try? baseDirectory().appendingPathComponent(recordsDirectoryName, isDirectory: true)
-        let urls = recordsDirectory.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? []
-        for url in urls where url.pathExtension.lowercased() == "json" {
-            guard let metadata = try? read(TransactionMetadata.self, from: url),
-                  let relatedID = metadata.relatedEntryID else { continue }
-            map[relatedID, default: 0] += max(0, metadata.relatedAmountMinor ?? 0)
-        }
-        for record in pendingRecords {
-            // Pending metadata supersedes the last materialized record for the same entry.
-            if let previous = loadStored(for: record.entryID) { applyRefundMetadata(previous, multiplier: -1, to: &map) }
-            applyRefundMetadata(record.metadata, multiplier: 1, to: &map)
-        }
-        return map
-    }
-
-    static func prepareRefundIndex(force: Bool = false) async {
-        refundIndexLock.lock()
-        let isReady = refundIndex != nil
-        let generation = refundIndexGeneration
-        refundIndexLock.unlock()
-        if isReady && !force { return }
-
-        let pendingRecords = TransactionMetadataJournal.committedRecords()
-        let map = await Task.detached(priority: .utility) { buildRefundIndex(pendingRecords: pendingRecords) }.value
-        refundIndexLock.lock()
-        let shouldCommit = generation == refundIndexGeneration
-        if shouldCommit { refundIndex = map }
-        refundIndexLock.unlock()
-        if shouldCommit {
-            await MainActor.run {
-                NotificationCenter.default.post(name: refundIndexDidChange, object: nil)
+        lock.withLock {
+            let tags: [String] = (try? read([String].self, from: tagsURL())) ?? []
+            return Array(Set(tags)).filter { !$0.isEmpty }.sorted {
+                $0.localizedStandardCompare($1) == .orderedAscending
             }
         }
     }
 
-    static func refundedMinor(for entryID: UUID) -> Int64 {
-        refundIndexLock.lock()
-        let value = refundIndex?[entryID] ?? 0
-        refundIndexLock.unlock()
-        return value
+    static func prepareRefundIndex(force: Bool = false) async {
+        await Task.detached(priority: .utility) { ensureRefundIndexReady(force: force) }.value
     }
 
-    static func updateRefundIndex(previous: TransactionMetadata?, current: TransactionMetadata?) {
-        refundIndexLock.lock()
-        refundIndexGeneration &+= 1
-        if var index = refundIndex {
-            applyRefundMetadata(previous, multiplier: -1, to: &index)
-            applyRefundMetadata(current, multiplier: 1, to: &index)
-            refundIndex = index
-            refundIndexLock.unlock()
+    static func ensureRefundIndexReady(force: Bool = false) {
+        // A build and metadata writes share the journal's ordering. A writer can
+        // wait for a build already in progress without publishing a stale index.
+        TransactionMetadataJournal.synchronized {
+            guard force || lock.withLock({ refundIndex == nil }) else { return }
+            let pending = TransactionMetadataJournal.committedRecords()
+            lock.withLock {
+                var indexed: [UUID: TransactionMetadata] = [:]
+                for (key, metadata) in loadLegacyMetadata() {
+                    if let id = UUID(uuidString: key) { indexed[id] = metadata }
+                }
+                for url in recordFiles() {
+                    guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else { continue }
+                    let metadata = try? read(TransactionMetadata.self, from: url)
+                    records[id] = .some(metadata)
+                    indexed[id] = metadata
+                }
+                for record in pending { indexed[record.entryID] = record.metadata }
+                refundMetadataByRecord = indexed.filter { $0.value.relatedEntryID != nil }
+                refundIndex = refundMetadataByRecord.values.reduce(into: [:]) { totals, metadata in
+                    applyRefundMetadata(metadata, multiplier: 1, to: &totals)
+                }
+            }
             postRefundIndexDidChange()
-            return
         }
-        refundIndexLock.unlock()
+    }
 
-        let pendingRecords = TransactionMetadataJournal.committedRecords()
-        refundIndexBuildLock.lock()
-        let map = buildRefundIndex(pendingRecords: pendingRecords)
-        refundIndexLock.lock()
-        refundIndexGeneration &+= 1
-        refundIndex = map
-        refundIndexLock.unlock()
-        refundIndexBuildLock.unlock()
-        postRefundIndexDidChange()
+    #if DEBUG
+    static func resetRefundIndexForTesting() {
+        lock.withLock {
+            refundIndex = nil
+            refundMetadataByRecord = [:]
+        }
+    }
+    #endif
+
+    static func resetCachesForTesting() {
+        lock.withLock {
+            records = [:]
+            legacyRecords = nil
+            importedTagMap = nil
+            refundIndex = nil
+            refundMetadataByRecord = [:]
+        }
+    }
+
+    static func invalidateStoredRecord(_ id: UUID) {
+        lock.withLock { _ = records.removeValue(forKey: id) }
+    }
+
+    static func refundedMinor(for entryID: UUID) -> Int64 {
+        lock.withLock { refundIndex?[entryID] ?? 0 }
+    }
+
+    static func updateRefundIndex(entryID: UUID, previous: TransactionMetadata?, current: TransactionMetadata?) {
+        guard previous?.relatedEntryID != nil || current?.relatedEntryID != nil else { return }
+        let appliedInMemory = lock.withLock {
+            guard refundIndex != nil else { return false }
+            let applied = refundMetadataByRecord.removeValue(forKey: entryID)
+            if let current, current.relatedEntryID != nil { refundMetadataByRecord[entryID] = current }
+            if let applied { applyRefundMetadata(applied, multiplier: -1, to: &refundIndex!) }
+            if let current { applyRefundMetadata(current, multiplier: 1, to: &refundIndex!) }
+            return true
+        }
+        if appliedInMemory {
+            postRefundIndexDidChange()
+        } else {
+            ensureRefundIndexReady()
+        }
     }
 
     private static func applyRefundMetadata(
-        _ metadata: TransactionMetadata?,
+        _ metadata: TransactionMetadata,
         multiplier: Int64,
         to index: inout [UUID: Int64]
     ) {
-        guard let relatedID = metadata?.relatedEntryID else { return }
-        let amount = max(0, metadata?.relatedAmountMinor ?? 0)
+        guard let relatedID = metadata.relatedEntryID else { return }
+        let amount = max(0, metadata.relatedAmountMinor ?? 0)
         let updated = max(0, index[relatedID, default: 0] + multiplier * amount)
-        if updated == 0 {
-            index.removeValue(forKey: relatedID)
-        } else {
-            index[relatedID] = updated
-        }
+        index[relatedID] = updated == 0 ? nil : updated
     }
 
     private static func postRefundIndexDidChange() {
@@ -261,31 +274,35 @@ enum TransactionMetadataStore {
     }
 
     static func storedEntryIDs() -> Set<UUID> {
-        var identifiers = Set<UUID>()
-        if let recordsDirectory = try? baseDirectory().appendingPathComponent(recordsDirectoryName, isDirectory: true),
-           let urls = try? FileManager.default.contentsOfDirectory(at: recordsDirectory, includingPropertiesForKeys: nil) {
-            for url in urls where url.pathExtension.lowercased() == "json" {
-                if let identifier = UUID(uuidString: url.deletingPathExtension().lastPathComponent) {
-                    identifiers.insert(identifier)
-                }
-            }
+        lock.withLock {
+            let diskIDs = recordFiles().compactMap { UUID(uuidString: $0.deletingPathExtension().lastPathComponent) }
+            let legacyIDs = loadLegacyMetadata().keys.compactMap { UUID(uuidString: $0) }
+            return Set(diskIDs).union(legacyIDs)
         }
-
-        if let legacyURL = try? baseDirectory().appendingPathComponent(legacyMetadataFileName),
-           FileManager.default.fileExists(atPath: legacyURL.path),
-           let legacy = try? read([String: TransactionMetadata].self, from: legacyURL) {
-            for key in legacy.keys {
-                if let identifier = UUID(uuidString: key) { identifiers.insert(identifier) }
-            }
-        }
-        return identifiers
     }
 
-    private static func loadLegacyMetadata(for entryID: UUID) -> TransactionMetadata? {
-        let legacyURL = try? baseDirectory().appendingPathComponent(legacyMetadataFileName)
-        guard let legacyURL, FileManager.default.fileExists(atPath: legacyURL.path),
-              let all = try? read([String: TransactionMetadata].self, from: legacyURL) else { return nil }
-        return all[entryID.uuidString]
+    private static func recordFiles() -> [URL] {
+        guard let directory = try? baseDirectory().appendingPathComponent(recordsDirectoryName, isDirectory: true) else { return [] }
+        let urls = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return urls.filter { $0.pathExtension.lowercased() == "json" }
+    }
+
+    private static func loadLegacyMetadata() -> [String: TransactionMetadata] {
+        if let legacyRecords { return legacyRecords }
+        let url = try? baseDirectory().appendingPathComponent(legacyMetadataFileName)
+        let loaded = url.flatMap { try? read([String: TransactionMetadata].self, from: $0) } ?? [:]
+        legacyRecords = loaded
+        return loaded
+    }
+
+    private static func localImportedTags() -> [String: String] {
+        lock.withLock {
+            if let importedTagMap { return importedTagMap }
+            let url = try? baseDirectory().appendingPathComponent("imported-tag-map.json")
+            let loaded = url.flatMap { try? read([String: String].self, from: $0) } ?? [:]
+            importedTagMap = loaded
+            return loaded
+        }
     }
 
     private static func saveKnownTags(_ tags: [String]) throws {
@@ -296,12 +313,13 @@ enum TransactionMetadataStore {
         try write(merged, to: tagsURL())
     }
 
-    private static func importedTagNames(from json: String) -> [String] {
-        guard let data = json.data(using: .utf8),
+    private static func importedMetadata(for entry: LedgerEntry, importedTags: [String: String]) -> TransactionMetadata {
+        var metadata = TransactionMetadata()
+        guard !importedTags.isEmpty, let data = entry.tagSourceIdentifiersJSON.data(using: .utf8),
               let identifiers = try? JSONDecoder().decode([String].self, from: data),
-              !identifiers.isEmpty else { return [] }
-        let tagMap = cachedImportedTags
-        return identifiers.compactMap { tagMap[$0] }
+              !identifiers.isEmpty else { return metadata }
+        metadata.tags = identifiers.compactMap { importedTags[$0] }
+        return metadata
     }
 
     static func persistImage(at relativePath: String, for entryID: UUID) throws -> String {
@@ -329,12 +347,8 @@ enum TransactionMetadataStore {
     }
 
     private static func baseDirectory() throws -> URL {
-        guard let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            throw TransactionMetadataError.missingApplicationSupport
-        }
-        let directory = applicationSupport.appendingPathComponent(directoryName, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory
+        guard let baseURL else { throw TransactionMetadataError.missingApplicationSupport }
+        return baseURL
     }
 
     private static func read<T: Decodable>(_ type: T.Type, from url: URL) throws -> T {
@@ -393,6 +407,15 @@ struct TransactionEditorView: View {
     }
 }
 
+@Observable
+private final class TransactionNoteDraft {
+    var text: String
+
+    init(text: String = "") {
+        self.text = text
+    }
+}
+
 struct TransactionEditorContent: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -410,7 +433,7 @@ struct TransactionEditorContent: View {
     @State private var accountID: UUID?
     @State private var destinationAccountID: UUID?
     @State private var occurredAt: Date
-    @State private var note: String
+    @State private var noteDraft: TransactionNoteDraft
     @State private var validationMessage: String?
     @State private var presentedPicker: TransactionPicker?
     @State private var showsDatePicker = false
@@ -436,10 +459,11 @@ struct TransactionEditorContent: View {
         let sourceAccountID: UUID?
         let destinationAccountID: UUID?
         if let seed {
-            let sourcePosting: Posting? = seed.postings.first(where: { $0.amountMinor < 0 })
-                ?? seed.postings.first
-            let destinationPosting: Posting? = seed.postings.first(where: { $0.amountMinor > 0 })
-                ?? (seed.postings.count >= 2 ? seed.postings[1] : nil)
+            let postings = seed.postings
+            let sourcePosting: Posting? = postings.first(where: { $0.amountMinor < 0 })
+                ?? postings.first
+            let destinationPosting: Posting? = postings.first(where: { $0.amountMinor > 0 })
+                ?? (postings.count >= 2 ? postings[1] : nil)
             sourceAccountID = sourcePosting?.account?.id
             destinationAccountID = seed.kind == .transfer ? destinationPosting?.account?.id : nil
         } else {
@@ -456,7 +480,7 @@ struct TransactionEditorContent: View {
         _accountID = State(initialValue: sourceAccountID)
         _destinationAccountID = State(initialValue: destinationAccountID)
         _occurredAt = State(initialValue: seed?.occurredAt ?? .now)
-        _note = State(initialValue: seed?.note ?? "")
+        _noteDraft = State(initialValue: TransactionNoteDraft(text: seed?.note ?? ""))
         var initialMetadata = seed.map(TransactionMetadataStore.load(for:)) ?? TransactionMetadata()
         if initialMetadata.discountMinor == nil {
             initialMetadata.discountMinor = seed?.discountMinor
@@ -470,8 +494,9 @@ struct TransactionEditorContent: View {
     }
 
     private var selectableAccounts: [TransactionAccountSnapshot] {
-        catalog.selectableAccounts(including: [accountID]).filter {
-            $0.ledgerID == selectedLedgerID || $0.id == accountID
+        let ledgerID = selectedLedgerID
+        return catalog.selectableAccounts(including: [accountID]).filter {
+            $0.ledgerID == ledgerID || $0.id == accountID
         }
     }
 
@@ -499,7 +524,7 @@ struct TransactionEditorContent: View {
         )
     }
 
-    private func isSelected(_ root: TransactionCategorySnapshot) -> Bool {
+    private func isSelected(_ root: TransactionCategorySnapshot, matching selectedCategory: TransactionCategorySnapshot?) -> Bool {
         guard let selectedCategory else { return false }
         if selectedCategory.id == root.id { return true }
         guard let selectedParentID = selectedCategory.parentSourceIdentifier,
@@ -550,7 +575,7 @@ struct TransactionEditorContent: View {
                     input: amountInput,
                     accent: accent,
                     occurredAt: $occurredAt,
-                    note: $note,
+                    noteDraft: noteDraft,
                     isNoteFocused: $isNoteFocused,
                     sitsAboveKeyboard: keyboardHeight >= 40,
                     onChooseDate: {
@@ -674,12 +699,21 @@ struct TransactionEditorContent: View {
     }
 
     private var categoryGrid: some View {
-        ScrollView {
+        let ledgerID = selectedLedgerID
+        let categories = catalog.roots(kind: kind, ledgerID: ledgerID)
+        let currentSelectedCategory = catalog.matchingCategory(
+            kind: kind,
+            ledgerID: ledgerID,
+            sourceIdentifier: categorySourceIdentifier,
+            name: categoryName
+        )
+        return ScrollView {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 14) {
-                ForEach(visibleCategories) { category in
+                ForEach(categories) { category in
+                    let subcategories = catalog.children(of: category)
+                    let selected = isSelected(category, matching: currentSelectedCategory)
                     Button {
                         isNoteFocused = false
-                        let subcategories = catalog.children(of: category)
                         if subcategories.isEmpty { chooseCategory(category) }
                         else { categoryParent = category }
                     } label: {
@@ -688,10 +722,10 @@ struct TransactionEditorContent: View {
                                 CategoryIconView(assetName: category.displayAssetName, systemSymbol: category.displaySymbol)
                                 .font(.system(size: 23, weight: .medium))
                                 .frame(width: 28, height: 28)
-                                .foregroundStyle(isSelected(category) ? .white : Color(hex: "56585B"))
+                                .foregroundStyle(selected ? .white : Color(hex: "56585B"))
                                 .frame(width: 48, height: 48)
-                                .background(isSelected(category) ? accent : Color(hex: "ECEDEE"), in: Circle())
-                                if !catalog.children(of: category).isEmpty {
+                                .background(selected ? accent : Color(hex: "ECEDEE"), in: Circle())
+                                if !subcategories.isEmpty {
                                     Image(systemName: "ellipsis")
                                         .font(.system(size: 8, weight: .bold))
                                         .foregroundStyle(.white)
@@ -700,7 +734,7 @@ struct TransactionEditorContent: View {
                                         .offset(x: 2, y: 2)
                                 }
                             }
-                            Text(isSelected(category) ? (selectedCategory?.name ?? category.name) : category.name)
+                            Text(selected ? (currentSelectedCategory?.name ?? category.name) : category.name)
                                 .font(.system(size: 12))
                                 .foregroundStyle(Color(hex: "4E5053"))
                                 .lineLimit(1)
@@ -735,9 +769,11 @@ struct TransactionEditorContent: View {
     }
 
     private var transferAccounts: some View {
-        VStack(spacing: 18) {
-            if let sourceLedgerID = selectedAccount?.ledgerID,
-               let destinationLedgerID = selectedDestinationAccount?.ledgerID,
+        let sourceAccount = selectedAccount
+        let destinationAccount = selectedDestinationAccount
+        return VStack(spacing: 18) {
+            if let sourceLedgerID = sourceAccount?.ledgerID,
+               let destinationLedgerID = destinationAccount?.ledgerID,
                sourceLedgerID != destinationLedgerID {
                 Text("跨账本转账")
                     .font(.system(size: 13, weight: .semibold))
@@ -746,7 +782,7 @@ struct TransactionEditorContent: View {
             }
             accountSelectionCard(
                 title: "请选择转出账户",
-                account: selectedAccount,
+                account: sourceAccount,
                 picker: .sourceAccount
             )
             Button {
@@ -764,7 +800,7 @@ struct TransactionEditorContent: View {
             .accessibilityIdentifier("transaction-transfer-swap")
             accountSelectionCard(
                 title: "请选择转入账户",
-                account: selectedDestinationAccount,
+                account: destinationAccount,
                 picker: .destinationAccount
             )
             Spacer()
@@ -800,13 +836,14 @@ struct TransactionEditorContent: View {
     }
 
     private var quickActions: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        let currentAccount = kind != .transfer ? selectedAccount : nil
+        return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
                 if kind != .transfer {
                     QuickActionChip(
-                        title: selectedAccount?.name ?? "选择账户",
+                        title: currentAccount?.name ?? "选择账户",
                         symbol: "creditcard.fill",
-                        tint: selectedAccount.map { Color(hex: $0.colorHex) } ?? AppTheme.transfer
+                        tint: currentAccount.map { Color(hex: $0.colorHex) } ?? AppTheme.transfer
                     ) { presentedPicker = .sourceAccount }
                     .accessibilityIdentifier("transaction-source-account-picker")
                 }
@@ -910,8 +947,21 @@ struct TransactionEditorContent: View {
 
         do {
             let destination = destinationAccountID.flatMap(liveAccount(id:))
+            var affectedAccountIDs = Set<UUID>()
+            if let entry {
+                for posting in entry.postings {
+                    if let id = posting.accountIdentifier ?? posting.account?.id {
+                        affectedAccountIDs.insert(id)
+                    }
+                }
+            }
+            affectedAccountIDs.insert(source.id)
+            if let destination {
+                affectedAccountIDs.insert(destination.id)
+            }
+
             let chosenLedger = source.ledger ?? liveLedger(id: selectedLedgerID)
-            let savedEntry = try TransactionWriter.save(
+            _ = try TransactionWriter.save(
                 draft: TransactionDraft(
                     kind: kind,
                     amountMinor: paidMinor,
@@ -919,7 +969,7 @@ struct TransactionEditorContent: View {
                     discountMinor: discountMinor > 0 ? discountMinor : nil,
                     categoryName: kind == .transfer ? "账户转账" : categoryName,
                     categorySourceIdentifier: kind == .transfer ? nil : categorySourceIdentifier,
-                    note: note.trimmingCharacters(in: .whitespacesAndNewlines),
+                    note: noteDraft.text.trimmingCharacters(in: .whitespacesAndNewlines),
                     occurredAt: occurredAt,
                     sourceAccount: source,
                     destinationAccount: destination,
@@ -930,9 +980,15 @@ struct TransactionEditorContent: View {
                 metadata: metadata,
                 in: modelContext
             )
-            metadata = TransactionMetadataStore.load(for: savedEntry)
-            catalog.refresh(from: modelContext)
             closeEditor()
+            let affected = affectedAccountIDs
+            let context = modelContext
+            let catalogRef = catalog
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    catalogRef.refreshAccountBalances(affectedIDs: affected, in: context)
+                }
+            }
         } catch {
             validationMessage = "保存失败：\(error.localizedDescription)"
         }
@@ -1344,18 +1400,9 @@ final class TransactionAmountInput {
     }
 }
 
-private struct TransactionAmountPanel: View {
+private struct TransactionAmountDisplayRow: View {
     @Bindable var input: TransactionAmountInput
     let accent: Color
-    @Binding var occurredAt: Date
-    @Binding var note: String
-    @FocusState.Binding var isNoteFocused: Bool
-    var sitsAboveKeyboard = false
-    let onChooseDate: () -> Void
-
-    private var isNoteExpanded: Bool {
-        isNoteFocused || !note.isEmpty
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1391,54 +1438,90 @@ private struct TransactionAmountPanel: View {
             .foregroundStyle(accent)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 8)
+        }
+    }
+}
+
+private struct TransactionNoteSection: View {
+    @Bindable var noteDraft: TransactionNoteDraft
+    @Binding var occurredAt: Date
+    @FocusState.Binding var isNoteFocused: Bool
+    let onChooseDate: () -> Void
+
+    private var isNoteExpanded: Bool {
+        isNoteFocused || !noteDraft.text.isEmpty
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TextField("点击填写备注", text: $noteDraft.text, axis: .vertical)
+                .font(.system(size: 15))
+                .lineLimit(isNoteExpanded ? 4 : 1)
+                .focused($isNoteFocused)
+                .submitLabel(.done)
+                .onSubmit { isNoteFocused = false }
+                // 多行 TextField 的完成键会插入换行符而不触发 onSubmit，
+                // 因此通过捕获换行符来统一实现「完成=收起键盘」。
+                .onChange(of: noteDraft.text) { _, newValue in
+                    if newValue.contains("\n") {
+                        noteDraft.text = newValue.replacingOccurrences(of: "\n", with: "")
+                        isNoteFocused = false
+                    }
+                }
+                .padding(.top, 8)
+                .accessibilityIdentifier("transaction-note-field")
+
+            HStack(spacing: 10) {
+                Button(action: onChooseDate) {
+                    Label(occurredAt.formatted(date: .numeric, time: .shortened), systemImage: "clock")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Color(hex: "50545A"))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Color(hex: "EFF1F2"), in: Capsule())
+                }
+                .accessibilityIdentifier("transaction-date-button")
+
+                Spacer()
+
+                Button {
+                    isNoteFocused = false
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(Color(hex: "F2F3F4"), in: Circle())
+                }
+                .buttonStyle(.tactile)
+                .opacity(isNoteFocused ? 1 : 0.35)
+            }
+            .padding(.top, isNoteExpanded ? 4 : 8)
+        }
+    }
+}
+
+private struct TransactionAmountPanel: View {
+    let input: TransactionAmountInput
+    let accent: Color
+    @Binding var occurredAt: Date
+    let noteDraft: TransactionNoteDraft
+    @FocusState.Binding var isNoteFocused: Bool
+    var sitsAboveKeyboard = false
+    let onChooseDate: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TransactionAmountDisplayRow(input: input, accent: accent)
 
             Divider()
 
-            VStack(spacing: 0) {
-                TextField("点击填写备注", text: $note, axis: .vertical)
-                    .font(.system(size: 15))
-                    .lineLimit(isNoteExpanded ? 4 : 1)
-                    .focused($isNoteFocused)
-                    .submitLabel(.done)
-                    .onSubmit { isNoteFocused = false }
-                    // 多行 TextField 的完成键会插入换行符而不触发 onSubmit，
-                    // 因此通过捕获换行符来统一实现「完成=收起键盘」。
-                    .onChange(of: note) { _, newValue in
-                        if newValue.contains("\n") {
-                            note = newValue.replacingOccurrences(of: "\n", with: "")
-                            isNoteFocused = false
-                        }
-                    }
-                    .padding(.top, 8)
-                    .accessibilityIdentifier("transaction-note-field")
-
-                HStack(spacing: 10) {
-                    Button(action: onChooseDate) {
-                        Label(occurredAt.formatted(date: .numeric, time: .shortened), systemImage: "clock")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Color(hex: "50545A"))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 6)
-                            .background(Color(hex: "EFF1F2"), in: Capsule())
-                    }
-                    .accessibilityIdentifier("transaction-date-button")
-
-                    Spacer()
-
-                    Button {
-                        isNoteFocused = false
-                    } label: {
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
-                            .background(Color(hex: "F2F3F4"), in: Circle())
-                    }
-                    .buttonStyle(.tactile)
-                    .opacity(isNoteFocused ? 1 : 0.35)
-                }
-                .padding(.top, isNoteExpanded ? 4 : 8)
-            }
+            TransactionNoteSection(
+                noteDraft: noteDraft,
+                occurredAt: $occurredAt,
+                isNoteFocused: $isNoteFocused,
+                onChooseDate: onChooseDate
+            )
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
@@ -1488,88 +1571,103 @@ private struct TransactionNumberKeyboard: View {
 
     @ViewBuilder
     private func keyButton(key: String) -> some View {
-        let isActionKey = key == "action"
-        let isMultiplyDivide = key == "× ÷"
-        let isPlus = key == "+"
-        let isMinus = key == "-"
-        let isOperator = isPlus || isMinus || isMultiplyDivide
-
-        Button {
-            handleTap(key)
-        } label: {
-            Group {
-                if isActionKey {
-                    Text(input.isCalculating ? "=" : "完成")
-                        .font(.system(size: input.isCalculating ? 28 : 22, weight: .bold))
-                        .foregroundStyle(.white)
-                } else if key == "delete" {
-                    Image(systemName: "delete.left.fill")
-                        .font(.system(size: 21))
-                        .foregroundStyle(Color(hex: "35404B"))
-                } else if isMultiplyDivide {
-                    HStack(spacing: 4) {
-                        Text("×")
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundStyle(Color(hex: "35404B"))
-                        Text("÷")
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundStyle(Color(hex: "35404B"))
-                    }
-                } else {
-                    Text(key)
-                        .font(.system(size: 24, weight: isOperator ? .semibold : .regular))
-                        .foregroundStyle(Color(hex: "35404B"))
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isActionKey ? accent : .white)
-                    .shadow(color: isActionKey ? Color.clear : Color.black.opacity(0.04), radius: 1, x: 0, y: 1)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color(hex: "E5E7EB"), lineWidth: 0.8)
-            )
-        }
-        .buttonStyle(.tactile)
-        .disabled(isSaving)
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.4)
-                .onEnded { _ in
-                    if key == "delete" {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        input.clearAll()
-                    } else if key == "-" {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        input.toggleSign()
-                    }
-                }
-        )
-        .accessibilityIdentifier(accessibilityId(for: key))
-    }
-
-    private func handleTap(_ key: String) {
         if key == "action" {
-            if input.isCalculating {
+            TransactionKeyboardActionKey(
+                input: input,
+                accent: accent,
+                isSaving: isSaving,
+                onComplete: onComplete
+            )
+        } else {
+            let isMultiplyDivide = key == "× ÷"
+            let isPlus = key == "+"
+            let isMinus = key == "-"
+            let isOperator = isPlus || isMinus || isMultiplyDivide
+
+            Button {
+                input.handle(key)
+            } label: {
+                Group {
+                    if key == "delete" {
+                        Image(systemName: "delete.left.fill")
+                            .font(.system(size: 21))
+                            .foregroundStyle(Color(hex: "35404B"))
+                    } else if isMultiplyDivide {
+                        HStack(spacing: 4) {
+                            Text("×")
+                                .font(.system(size: 22, weight: .semibold))
+                                .foregroundStyle(Color(hex: "35404B"))
+                            Text("÷")
+                                .font(.system(size: 22, weight: .semibold))
+                                .foregroundStyle(Color(hex: "35404B"))
+                        }
+                    } else {
+                        Text(key)
+                            .font(.system(size: 24, weight: isOperator ? .semibold : .regular))
+                            .foregroundStyle(Color(hex: "35404B"))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(.white)
+                        .shadow(color: Color.black.opacity(0.04), radius: 1, x: 0, y: 1)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color(hex: "E5E7EB"), lineWidth: 0.8)
+                )
+            }
+            .buttonStyle(.tactile)
+            .disabled(isSaving)
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.4)
+                    .onEnded { _ in
+                        if key == "delete" {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            input.clearAll()
+                        } else if key == "-" {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            input.toggleSign()
+                        }
+                    }
+            )
+            .accessibilityIdentifier(key == "× ÷" ? "transaction-key-×÷" : "transaction-key-\(key)")
+        }
+    }
+}
+
+private struct TransactionKeyboardActionKey: View {
+    let input: TransactionAmountInput
+    let accent: Color
+    let isSaving: Bool
+    let onComplete: () -> Void
+
+    var body: some View {
+        let isCalculating = input.isCalculating
+        Button {
+            if isCalculating {
                 input.evaluate()
             } else {
                 onComplete()
             }
-        } else {
-            input.handle(key)
+        } label: {
+            Text(isCalculating ? "=" : "完成")
+                .font(.system(size: isCalculating ? 28 : 22, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(accent)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color(hex: "E5E7EB"), lineWidth: 0.8)
+                )
         }
-    }
-
-    private func accessibilityId(for key: String) -> String {
-        switch key {
-        case "action":
-            return input.isCalculating ? "transaction-key-equals" : "save-transaction-button"
-        case "× ÷":
-            return "transaction-key-×÷"
-        default:
-            return "transaction-key-\(key)"
-        }
+        .buttonStyle(.tactile)
+        .disabled(isSaving)
+        .accessibilityIdentifier(isCalculating ? "transaction-key-equals" : "save-transaction-button")
     }
 }
 
@@ -1589,21 +1687,24 @@ private struct CategorySettingsView: View {
         }
     }
 
-    private func childCount(for category: LedgerCategory) -> Int {
-        guard let sourceIdentifier = category.sourceIdentifier else { return 0 }
-        return categories.filter {
-            !$0.isArchived && $0.parentSourceIdentifier == sourceIdentifier
-                && (ledgerID == nil || $0.ledger?.id == ledgerID)
-        }.count
-    }
-
     var body: some View {
-        NavigationStack {
+        let parentNamesBySourceID: [String: String] = categories.reduce(into: [:]) { result, item in
+            if let sourceID = item.sourceIdentifier, result[sourceID] == nil {
+                result[sourceID] = item.name
+            }
+        }
+        let childCountsByParentID: [String: Int] = categories.reduce(into: [:]) { result, item in
+            guard !item.isArchived,
+                  let parentID = item.parentSourceIdentifier,
+                  ledgerID == nil || item.ledger?.id == ledgerID else { return }
+            result[parentID, default: 0] += 1
+        }
+        return NavigationStack {
             List {
                 ForEach(visibleCategories) { category in
                     Button { editingCategory = category } label: {
                         HStack(spacing: 14) {
-                            let parentName = categories.first(where: { $0.sourceIdentifier == category.parentSourceIdentifier })?.name
+                            let parentName = category.parentSourceIdentifier.flatMap { parentNamesBySourceID[$0] }
                             let icon = CategorySymbolResolver.icon(
                                 for: category.name,
                                 parentName: parentName,
@@ -1618,7 +1719,7 @@ private struct CategorySettingsView: View {
                             .background(Color(hex: category.colorHex), in: Circle())
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(category.name).foregroundStyle(.primary)
-                                let count = childCount(for: category)
+                                let count = category.sourceIdentifier.flatMap { childCountsByParentID[$0] } ?? 0
                                 if count > 0 {
                                     Text("\(count) 个二级分类").font(.caption).foregroundStyle(.secondary)
                                 }
@@ -1768,16 +1869,9 @@ private struct CategoryChildrenSheet: View {
                         Button {
                             onSelect(category)
                             dismiss()
-                    } label: {
-                        let icon = CategorySymbolResolver.icon(
-                            for: category.name,
-                            parentName: parent.name,
-                            sourceIdentifier: category.sourceIdentifier,
-                            storedSymbol: category.displaySymbol,
-                            kind: category.kind
-                        )
-                        VStack(spacing: 8) {
-                                CategoryIconView(assetName: icon.assetName, systemSymbol: icon.systemSymbol)
+                        } label: {
+                            VStack(spacing: 8) {
+                                CategoryIconView(assetName: category.displayAssetName, systemSymbol: category.displaySymbol)
                                 .font(.system(size: 22, weight: .medium))
                                 .frame(width: 28, height: 28)
                                 .foregroundStyle(Color(hex: "56585B"))
@@ -1816,13 +1910,13 @@ private struct TransactionQuickActionSheet: View {
 
     @State private var amount = ""
     @State private var searchText = ""
+    @State private var cachedTags: [String] = []
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var errorMessage: String?
 
     private var filteredTags: [String] {
-        let values = TransactionMetadataStore.availableTags()
-        guard !searchText.isEmpty else { return values }
-        return values.filter { $0.localizedCaseInsensitiveContains(searchText) }
+        guard !searchText.isEmpty else { return cachedTags }
+        return cachedTags.filter { $0.localizedCaseInsensitiveContains(searchText) }
     }
 
     var body: some View {
@@ -1858,6 +1952,7 @@ private struct TransactionQuickActionSheet: View {
             switch action {
             case .discount: amount = metadata.discountMinor.map(MoneyValue.decimalString) ?? ""
             case .fee: amount = metadata.feeMinor.map(MoneyValue.decimalString) ?? ""
+            case .tags: cachedTags = TransactionMetadataStore.availableTags()
             default: break
             }
         }
@@ -1922,13 +2017,14 @@ private struct TransactionQuickActionSheet: View {
                     .padding(14)
                     .background(Color(hex: "F0F2F2"), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-                if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   !TransactionMetadataStore.availableTags().contains(searchText.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                let trimmedSearch = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedSearch.isEmpty,
+                   !cachedTags.contains(trimmedSearch) {
                     Button {
-                        toggleTag(searchText.trimmingCharacters(in: .whitespacesAndNewlines))
+                        toggleTag(trimmedSearch)
                         searchText = ""
                     } label: {
-                        Label("创建标签“\(searchText.trimmingCharacters(in: .whitespacesAndNewlines))”", systemImage: "plus.circle.fill")
+                        Label("创建标签“\(trimmedSearch)”", systemImage: "plus.circle.fill")
                     }
                 }
 
@@ -2019,7 +2115,9 @@ private struct TransactionQuickActionSheet: View {
         do {
             for item in items {
                 guard let data = try await item.loadTransferable(type: Data.self) else { continue }
-                let path = try TransactionMetadataStore.stageImage(data)
+                let path = try await Task.detached(priority: .userInitiated) {
+                    try TransactionMetadataStore.stageImage(data)
+                }.value
                 await MainActor.run { metadata.imagePaths.append(path) }
             }
             await MainActor.run { photoItems = [] }
@@ -2072,13 +2170,65 @@ private struct ExtraAmountKeyboard: View {
     }
 }
 
+private enum TransactionAttachmentThumbnailCache {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 120
+        return cache
+    }()
+    private static let lock = NSLock()
+    private static var keysByPath: [String: Set<String>] = [:]
+
+    static func thumbnail(for path: String, maxPixelSize: CGFloat) -> UIImage? {
+        let pixelSize = max(1, Int(maxPixelSize.rounded()))
+        let cacheKey = "\(path)#\(pixelSize)"
+        if let cached = cache.object(forKey: cacheKey as NSString) {
+            return cached
+        }
+        guard let url = TransactionMetadataStore.imageURL(for: path) else { return nil }
+        let image = downsample(url: url, maxPixelSize: pixelSize) ?? UIImage(contentsOfFile: url.path)
+        if let image {
+            cache.setObject(image, forKey: cacheKey as NSString)
+            lock.withLock {
+                keysByPath[path, default: []].insert(cacheKey)
+            }
+        }
+        return image
+    }
+
+    static func remove(for path: String) {
+        let keys = lock.withLock { keysByPath.removeValue(forKey: path) } ?? []
+        for key in keys {
+            cache.removeObject(forKey: key as NSString)
+        }
+    }
+
+    private static func downsample(url: URL, maxPixelSize: Int) -> UIImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
+            return nil
+        }
+        let downsampleOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, downsampleOptions as CFDictionary) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage)
+    }
+}
+
 private struct TransactionAttachmentImage: View {
+    @Environment(\.displayScale) private var displayScale
     let path: String
 
     var body: some View {
+        let maxPixelSize = 105 * max(displayScale, 1) * 2
         Group {
-            if let url = TransactionMetadataStore.imageURL(for: path),
-               let image = UIImage(contentsOfFile: url.path) {
+            if let image = TransactionAttachmentThumbnailCache.thumbnail(for: path, maxPixelSize: maxPixelSize) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Image(systemName: "photo")
@@ -2253,6 +2403,7 @@ private struct TransactionDatePickerCard: View {
 
 struct TransactionDraft {
     let kind: EntryKind
+    let sourceIdentifier: String?
     let amountMinor: Int64
     let originalAmountMinor: Int64?
     let discountMinor: Int64?
@@ -2267,6 +2418,7 @@ struct TransactionDraft {
 
     init(
         kind: EntryKind,
+        sourceIdentifier: String? = nil,
         amountMinor: Int64,
         originalAmountMinor: Int64? = nil,
         discountMinor: Int64? = nil,
@@ -2280,6 +2432,7 @@ struct TransactionDraft {
         ledger: Ledger?
     ) {
         self.kind = kind
+        self.sourceIdentifier = sourceIdentifier
         self.amountMinor = amountMinor
         self.originalAmountMinor = originalAmountMinor
         self.discountMinor = discountMinor
@@ -2305,6 +2458,8 @@ enum TransactionWriter {
         in context: ModelContext,
         persist: (ModelContext) throws -> Void = { try $0.save() }
     ) throws -> LedgerEntry {
+        let trace = PerformanceTrace.begin("LedgerSave")
+        defer { trace.end() }
         writeLock.lock()
         defer { writeLock.unlock() }
         if let entry { try TransactionMetadataJournal.recover(entryID: entry.id, in: context) }
@@ -2333,16 +2488,19 @@ enum TransactionWriter {
         let writeTimestamp = Date.now
         // Constructing a model with a managed relationship can insert it implicitly.
         // Prepare attachments before even constructing the new LedgerEntry.
-        let intent = try metadata.map {
-            try TransactionMetadataJournal.prepare(entryID: entryID, expectedUpdatedAt: writeTimestamp, metadata: $0)
+        let intent: TransactionMetadataJournal.Record? = try metadata.flatMap { metadata in
+            if entry == nil && metadata.isEmpty { return nil }
+            return try TransactionMetadataJournal.prepare(entryID: entryID, expectedUpdatedAt: writeTimestamp, metadata: metadata)
         }
-        let target = entry ?? LedgerEntry(id: entryID, kind: draft.kind, amountMinor: draft.amountMinor, ledger: sourceLedger)
+        let target = entry ?? LedgerEntry(
+            id: entryID, sourceIdentifier: draft.sourceIdentifier, kind: draft.kind, amountMinor: draft.amountMinor
+        )
         let previousSnapshot = entry.map { ChangeJournal.snapshot(for: $0) }
         let previousLedger = target.ledger
-        let originalPostings = target.postings
+        let originalPostings = entry?.postings ?? []
         if entry == nil { context.insert(target) }
 
-        let previousPostings = target.status == .confirmed ? target.postings : []
+        let previousPostings = target.status == .confirmed ? originalPostings : []
         var affectedAccounts: [UUID: Account] = [:]
         for posting in previousPostings {
             if let account = posting.account { affectedAccounts[account.id] = account }
@@ -2359,9 +2517,7 @@ enum TransactionWriter {
             if let account = posting.account { balanceDeltas[account.id, default: 0] -= posting.amountMinor }
         }
 
-        for posting in target.postings {
-            context.delete(posting)
-        }
+        for posting in originalPostings { context.delete(posting) }
 
         target.kind = draft.kind
         target.status = .confirmed
@@ -2381,7 +2537,7 @@ enum TransactionWriter {
         target.note = draft.note
         target.occurredAt = draft.occurredAt
         target.updatedAt = writeTimestamp
-        target.ledger = sourceLedger
+        if previousLedger?.id != sourceLedger.id { target.ledger = sourceLedger }
 
         switch draft.kind {
         case .expense:
@@ -2487,6 +2643,7 @@ enum TransactionWriter {
         try TransactionMetadataJournal.recover(entryID: entry.id, in: context)
         guard entry.kind == .expense else { throw TransactionWriteError.refundNotAllowed }
         guard amountMinor > 0 else { throw TransactionWriteError.invalidRefundAmount }
+        TransactionMetadataStore.ensureRefundIndexReady()
         let remaining = max(0, entry.amountMinor - TransactionMetadataStore.refundedMinor(for: entry.id))
         guard amountMinor <= remaining else { throw TransactionWriteError.refundExceedsRemaining }
         let sourceAccount = entry.postings.first(where: { $0.amountMinor < 0 })?.account
@@ -2573,15 +2730,14 @@ enum TransactionWriter {
         entry: LedgerEntry,
         in context: ModelContext
     ) {
-        context.insert(
-            Posting(
-                amountMinor: amountMinor,
-                currencyCode: account.currencyCode,
-                createdAt: entry.occurredAt,
-                account: account,
-                entry: entry
-            )
+        let posting = Posting(
+            amountMinor: amountMinor, currencyCode: account.currencyCode, createdAt: entry.occurredAt,
+            accountIdentifier: account.id, entryIdentifier: entry.id, entryStatusRaw: entry.statusRaw,
+            entryKindRaw: entry.kindRaw, entryCategoryName: entry.categoryName, occurredAt: entry.occurredAt
         )
+        context.insert(posting)
+        posting.account = account
+        posting.entry = entry
     }
 
     private static func sourceType(for kind: EntryKind) -> Int {

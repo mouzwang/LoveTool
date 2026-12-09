@@ -70,17 +70,35 @@ actor GlobalSearchEngine {
 
     private var snapshots: [SearchEntrySnapshot] = []
     private var isIndexed = false
-    private var isIndexing = false
+    private var indexBuild: Task<Void, Never>?
+    private var indexGeneration = 0
 
     func invalidate() {
         isIndexed = false
+        indexGeneration &+= 1
     }
 
     func buildIndexIfNeeded(container: ModelContainer) async {
-        guard !isIndexed, !isIndexing else { return }
-        isIndexing = true
-        defer { isIndexing = false }
+        while !isIndexed {
+            if let indexBuild {
+                await indexBuild.value
+                continue
+            }
+            let generation = indexGeneration
+            let build = Task {
+                let items = await Self.buildSnapshots(container: container)
+                if generation == indexGeneration {
+                    snapshots = items
+                    isIndexed = true
+                }
+                indexBuild = nil
+            }
+            indexBuild = build
+            await build.value
+        }
+    }
 
+    private static func buildSnapshots(container: ModelContainer) async -> [SearchEntrySnapshot] {
         await Task.detached(priority: .utility) {
             let context = ModelContext(container)
             context.autosaveEnabled = false
@@ -195,13 +213,15 @@ actor GlobalSearchEngine {
                 ))
             }
 
-            await GlobalSearchEngine.shared.setSnapshots(items)
+            return items
         }.value
     }
 
-    fileprivate func setSnapshots(_ items: [SearchEntrySnapshot]) {
-        self.snapshots = items
-        self.isIndexed = true
+    func searchAfterIndexing(
+        query: String, filter: GlobalSearchKindFilter, container: ModelContainer, limit: Int = 50
+    ) async -> SearchResultSet {
+        await buildIndexIfNeeded(container: container)
+        return search(query: query, filter: filter, limit: limit)
     }
 
     func search(query rawQuery: String, filter: GlobalSearchKindFilter, limit: Int = 50) -> SearchResultSet {
@@ -569,6 +589,7 @@ struct GlobalSearchView: View {
         .task {
             isSearchFocused = true
             await GlobalSearchEngine.shared.buildIndexIfNeeded(container: modelContext.container)
+            if !Task.isCancelled && !searchText.isEmpty { performSearch(immediate: true) }
         }
         .onChange(of: searchText) { _, _ in
             performSearch(immediate: false)
@@ -606,7 +627,9 @@ struct GlobalSearchView: View {
             }
             guard !Task.isCancelled else { return }
 
-            let resultSet = await GlobalSearchEngine.shared.search(query: query, filter: filter, limit: 50)
+            let resultSet = await GlobalSearchEngine.shared.searchAfterIndexing(
+                query: query, filter: filter, container: modelContext.container
+            )
             guard !Task.isCancelled else { return }
 
             await MainActor.run {

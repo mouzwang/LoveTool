@@ -63,7 +63,7 @@ struct AccountIconView: View {
     }
 
     private func shouldRenderAsset(named assetName: String) -> Bool {
-        assetName.hasPrefix("bank-logo-") || UIImage(named: assetName) != nil
+        LedgerAccountIconResolver.hasAsset(named: assetName)
     }
 }
 
@@ -100,7 +100,7 @@ struct LedgerAccountIconView: View {
 
     var body: some View {
         if let assetName = LedgerAccountIconResolver.assetName(name: accountName, typeName: typeName, systemSymbol: systemSymbol),
-           assetName.hasPrefix("bank-logo-") || UIImage(named: assetName) != nil {
+           LedgerAccountIconResolver.hasAsset(named: assetName) {
             Image(assetName)
                 .resizable()
                 .scaledToFit()
@@ -120,27 +120,37 @@ struct LedgerAccountIconView: View {
 }
 
 enum LedgerAccountIconResolver {
+    private static let bankAssetByName = Dictionary(
+        BankOption.allBanks.map { ($0.name, $0.brandAssetName) },
+        uniquingKeysWith: { first, _ in first }
+    )
+    private static let typeOptionByName = Dictionary(
+        AccountTypeOption.all.map { ($0.name, $0.brandAssetName) },
+        uniquingKeysWith: { first, _ in first }
+    )
+    private static let assetLock = NSLock()
+    private static var assetAvailability: [String: Bool] = [:]
+
     static func assetName(for account: Account) -> String? {
         assetName(name: account.name, typeName: account.typeName, systemSymbol: account.systemSymbol)
     }
 
     static func assetName(name: String, typeName: String, systemSymbol: String) -> String? {
-        if let bank = BankOption.allBanks.first(where: { $0.name == name }) {
-            return bank.brandAssetName
-        }
-        if let option = AccountTypeOption.all.first(where: { $0.name == typeName }) {
-            return option.brandAssetName
-        }
-        if let bank = BankOption.allBanks.first(where: { $0.name == typeName }) {
-            return bank.brandAssetName
-        }
-        if systemSymbol.hasPrefix("account-type-") {
-            return systemSymbol
-        }
-        return nil
+        if let asset = bankAssetByName[name] { return asset }
+        if let asset = typeOptionByName[typeName] { return asset }
+        if let asset = bankAssetByName[typeName] { return asset }
+        return systemSymbol.hasPrefix("account-type-") ? systemSymbol : nil
     }
 
-
+    static func hasAsset(named name: String) -> Bool {
+        if name.hasPrefix("bank-logo-") { return true }
+        return assetLock.withLock {
+            if let cached = assetAvailability[name] { return cached }
+            let exists = UIImage(named: name) != nil
+            assetAvailability[name] = exists
+            return exists
+        }
+    }
 }
 
 struct BankSelectionView: View {

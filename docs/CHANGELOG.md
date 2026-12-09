@@ -23,6 +23,53 @@
 
 ---
 
+### [2026-12-09] 记账 Wave 2：SwiftUI 视图层渲染优化、引擎尾项收尾与视觉验收
+
+* **变更类型**：Performance / Refactor / Bugfix / Tests
+* **变动范围**：
+  * 引擎尾项：`LoveTool/Features/Ledger/AIAssistant/{AIAssistantModels,AILedgerToolExecutor}.swift`、`LoveTool/Features/Ledger/Recurring/RecurringRuleEngine.swift`
+  * Tab 隔离与保存链路：`LoveTool/Features/Ledger/LedgerToolView.swift`、`LoveTool/Features/Ledger/Statistics/StatisticsView.swift`、`LoveTool/Features/Ledger/Transactions/{TransactionEditorView,TransactionComposer}.swift`、`LoveTool/Features/Ledger/QuickEntry/QuickEntrySheet.swift`
+  * 月内搜索、账本管理与资产页：`LoveTool/Features/Ledger/{LedgerHomeView,LedgerManagementViews}.swift`、`LoveTool/Features/Ledger/Accounts/{AccountsView,AccountSortView}.swift`
+  * AI 流式渲染：`LoveTool/Features/Ledger/AIAssistant/AIAssistantView.swift`
+  * 测试与文档：`LoveToolTests/LedgerPerformanceBaselineTests.swift`、`docs/ARCHITECTURE.md`、`docs/CHANGELOG.md`
+* **核心内容与设计决策**：
+  1. **引擎尾项收尾**：`rankAccountsByUsage` 移除 100-UUID `Posting` 扫描与 `posting.entry?.id` fault 循环，改为在最近 100 条 `LedgerEntry` 查询上无条件预取 `[\.postings]`；`AILedgerToolExecutor.systemPrompt` 将分类查询收窄到当前活跃账本并保留已归档父分类的 `categoryPath`；`RecurringRuleEngine.catchUp` 将全部启用自动规则的到期日期合并为单次联合 `occurrenceCandidates` 查询，保持 live 模型、旧流水单次认领与逐期提交回滚语义。
+  2. **Tab 隔离与保存链路接线**：`LedgerToolView` 三个 Tab 改为 `mountedTabs` 首次选中再挂载并常驻，`RootTabContent` / `BottomTabButton` 遵循 `Equatable`；`QuickEntrySheet` 拆分为 `AmountHeader`/`AccountChipRow`/`CategoryChipRow`/`Keypad`（按键不读金额）并引入 `didSave` 标记，取消关闭不刷新目录，保存后局部刷新余额；`StatisticsView` 单次求值 `scopedEntries`；`TransactionEditorView` 移除保存前冗余 `TransactionMetadataStore.load`，并将同步 `catalog.refresh` 替换为关闭编辑器后下一轮主线程 runloop 调用 `catalog.refreshAccountBalances`。
+  3. **编辑器输入响应与附件缓存**：备注抽入独立 `@Observable` `TransactionNoteDraft`，金额展示拆为 `TransactionAmountDisplayRow`，动作键拆为 `TransactionKeyboardActionKey`；分类网格与快捷操作区消除重复求值，子分类抽屉复用快照图标，分类设置页预建父名/子计数字典，标签弹窗 `onAppear` 缓存标签列表；相册导入 `stageImage` 移入 `Task.detached`，`TransactionAttachmentImage` 接入 `NSCache` + ImageIO 缩略图下采样。
+  4. **月内搜索、账本管理与资产页**：`LedgerMonthContent` 接入 `relationshipKeyPathsForPrefetching = [\.postings]`、基于流水 ID/`updatedAt`/关联账户名失效的 `LedgerMonthSearchCache`、延迟构造的 `TransactionListView`（改用 `navigationDestination(item:)`）、复用的金额无障碍文本与条件底部圆角裁剪；`LedgerManagementViews` 单次分组汇总月度收支、复制源改用 `fetchCount`、管理页单次遍历计数；`AccountsView` 资产分组改以值类型 `[Int64]` 透传余额修复后台 `ModelContext` 合并刷新，详情页预取 `[\Posting.entry]`、批量拉取转账对手方与账户名典、全字段 `CacheSignature` 校验与过期 ID 清理、懒初始化 `aiSession`、作用域 `Posting` 余额调整、静态色值常量；`AccountSortView` 单次分组。
+  5. **AI 流式视图隔离**：`AIAssistantView` 拆出 `AIMessageListView` 与 `AIInputBarView`，`AIMarkdownText` 按行拆出 `Equatable` 子视图，根视图 `@State` 缓存账户/分类名称集合供 `detectClarificationKind` 使用。
+  6. **无数据模型变更**：零 `@Model` / `LedgerSchemaV4` 变更，保留全部既有无障碍标识及 3 项边界交互（删除前 100ms 等待、快捷记账触觉震动、月内搜索无防抖）。
+* **架构与功能同步说明**：已同步更新 `docs/ARCHITECTURE.md` 的 4.1、4.3、4.4、4.4b、4.5 与 4.8 章节。
+* **验证结果**：
+  * iPhone 16（iOS 18.0）模拟器全量 `LoveToolTests` **164 通过、0 失败、0 跳过**（含 3 项 Wave 2 护栏单测与 4 项新增真实路径基准）。实测 `MonthSearchCached.hit` `1.530 ms` / `miss` `1.552 ms`（较 Phase 0 提速 3.1–3.2×）、`CatalogRefreshAccountBalances` `5.650 ms`（较全量目录刷新提速 9.3× 且移出保存热路径）、`AccountDetailUpdateSections500` `57.189 ms`、`RecurringCatchUp` `142.795 ms`。
+  * 端到端 UI 测试：`LedgerPerformanceBaselineUITests`（1/1 通过）、`ToolboxSelfCheckUITests`（2/2 通过）、`TransactionLifecycleUITests`（8/8 全部通过，本轮未触发中文键盘小数点问题）。已逐张比对 `/tmp/lovetool-perf-wave2/` 与 `/tmp/lovetool-perf-baseline/` 的 4 张核心页面截图（`ledger-home.png`、`assets.png`、`statistics.png`、`transaction-editor.png`），确认零视觉回归。
+
+### [2026-12-09] 记账引擎、写入与查询优化
+
+* **变更类型**：Performance / Bugfix / Tests
+* **变动范围**：`LoveTool/App/LoveToolApp.swift`、`Domain/{LedgerEnums,LedgerMath,LedgerScope}.swift`、`Features/Ledger/{LedgerHomeView,LedgerManager,GlobalSearchView}.swift`、`Accounts/{AccountCreationFlowView,AccountsView}.swift`、`Statistics/StatisticsView.swift`、`Transactions/{TransactionComposer,TransactionEditorView,TransactionMetadataJournal}.swift`、`Recurring/RecurringRuleEngine.swift`、`AIAssistant/{AIAssistantModels,AIAssistantSession,AILedgerToolExecutor}.swift`、`QuickEntry/{QuickEntrySheet,QuickReceiptOptions,ReceiptParser,RecognizeReceiptIntent}.swift`、`LoveToolTests/LedgerPerformanceBaselineTests.swift`、`LoveToolUITests/TransactionLifecycleUITests.swift`、`docs/{ARCHITECTURE,CHANGELOG}.md`。
+* **核心内容与设计决策**：
+  1. 复用按时间降序的流水，单次累计收支和账本可见计数。延迟银行拼音分组并缓存图标与金额格式化器。活跃账本的持久化只在启动或显式操作发生，删除和克隆用条件查询。
+  2. 新建空元数据跳过文件日志，编辑保留空记录覆盖，暂存图片在数据库提交后清理。冷退款校验先构建索引，普通元数据写入不再触发退款通知。旧导入标签从设备本地映射读取，测试使用合成标签。
+  3. AI 查询在存储层缩小日期、状态与账本范围，简化账户/分类查找。周期补跑按规则批量准备候选并逐期提交。全局搜索首搜等待索引，快捷记账打开时准备默认选项。
+* **架构与功能同步说明**：已更新记账性能、全局搜索、持久化、周期、AI 和快捷记账章节。财务模型与 Schema V4 保持原结构。
+* **验证结果**：iPhone 16／iOS 18.0 模拟器的 161 项全量单测均通过。交易生命周期与零元快捷记账共 9 条不同 UI 用例通过，已查看首搜结果、合成标签明细和快捷记账默认选项截图。合成库中 AI 查流水中位数从 1,516.919 ms 降至 122.083 ms，高频账户保存从 64.680 ms 降至 53.054 ms。
+
+### [2026-12-09] 记账性能基线与行为护栏
+
+* **变更类型**：Performance / Tests
+* **变动范围**：
+  * `LoveTool/App/LoveToolApp.swift`
+  * `LoveTool/Features/Ledger/` 下的 `LedgerHomeView.swift`、`LedgerManagementViews.swift`、`LedgerToolView.swift`、`Accounts/AccountsView.swift`、`Recurring/RecurringRuleEngine.swift`、`AIAssistant/AILedgerToolExecutor.swift`、`Transactions/TransactionComposer.swift`、`Transactions/TransactionEditorView.swift`
+  * `TestSupport/LedgerPerformanceFixture.swift`、`LoveToolTests/LedgerPerformanceBaselineTests.swift`、`LoveToolUITests/LedgerPerformanceBaselineUITests.swift`
+  * `project.yml`、`LoveTool.xcodeproj/project.pbxproj`、`docs/ARCHITECTURE.md`、`docs/CHANGELOG.md`
+* **核心内容与设计决策**：
+  1. 切月、切 Tab、账户详情、搜索、账本计数、目录刷新、保存、周期补跑与 AI 路径记录 signpost 区间。月内搜索与账本计数的原有算法供界面和性能测试共用。
+  2. 合成基线数据库涵盖 24 个月的 6,135 笔流水、3 个账本、40 个账户、57 个标准分类和二级分类，含跨账本转账、关联退款、优惠、同时间戳，以及超过 2,000 条分录的高频账户。
+  3. 性能测试预热一次后采样 20 次，输出 13 组中位数与 p95。护栏覆盖元数据清空及日志重放、退款索引与通知、稳定分组、银行和账户图标、搜索、账本可见性与周期补跑。
+* **架构与功能同步说明**：见 `docs/ARCHITECTURE.md` 的「记账性能基线」。
+* **验证结果**：XcodeGen 生成工程后，在 iPhone 16／iOS 18.0 模拟器通过全部 152 项单测（原有 137 项，新增 14 项护栏和 1 项性能测试）及 1 项截图 XCUITest。已逐张核验记账首页、资产、统计和交易编辑器的 4 张 1178 × 2556 PNG，归档在仓库外的 `/tmp/lovetool-perf-baseline/`。
+
 ### [2026-12-09] LoveTool 整体重构：命名统一、工具注册表、死代码退役
 
 * **变更类型**：Refactor / Architecture / Docs

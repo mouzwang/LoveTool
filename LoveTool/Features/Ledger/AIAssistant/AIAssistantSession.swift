@@ -283,7 +283,7 @@ final class AIAssistantSession {
     }
 
     private func appendThinkingDelta(to id: UUID, delta: String) {
-        guard let index = entries.firstIndex(where: {
+        guard let index = entries.lastIndex(where: {
             if case .assistantMessage(let entryID, _, _, _) = $0 { return entryID == id } else { return false }
         }) else { return }
 
@@ -296,17 +296,18 @@ final class AIAssistantSession {
     }
 
     private func appendContentDelta(to id: UUID, delta: String) {
-        guard let index = entries.firstIndex(where: {
+        guard let index = entries.lastIndex(where: {
             if case .assistantMessage(let entryID, _, _, _) = $0 { return entryID == id } else { return false }
         }) else { return }
 
-        if case .assistantMessage(let entryID, let text, var thinking, let options) = entries[index] {
+        if case .assistantMessage(let entryID, var text, var thinking, let options) = entries[index] {
             if var process = thinking, !process.isFinished {
                 process.isFinished = true
                 process.isCollapsed = true
                 thinking = process
             }
-            entries[index] = .assistantMessage(id: entryID, text: text + delta, thinking: thinking, options: options)
+            text += delta
+            entries[index] = .assistantMessage(id: entryID, text: text, thinking: thinking, options: options)
         }
     }
 
@@ -390,7 +391,7 @@ final class AIAssistantSession {
             if let ledgerID = snapshot.ledgerID {
                 ledger = try Self.fetchLedger(id: ledgerID, context: context)
             } else {
-                ledger = ActiveLedgerManager.shared.activeLedger(in: context)
+                ledger = ActiveLedgerManager.shared.resolveActiveLedger(in: context)
             }
             let draft = TransactionDraft(
                 kind: snapshot.kind,
@@ -544,7 +545,7 @@ final class AIAssistantSession {
                 if let ledgerID = snapshot.ledgerID {
                     ledger = try Self.fetchLedger(id: ledgerID, context: context)
                 } else {
-                    ledger = ActiveLedgerManager.shared.activeLedger(in: context)
+                    ledger = ActiveLedgerManager.shared.resolveActiveLedger(in: context)
                 }
                 let draft = TransactionDraft(
                     kind: snapshot.kind,

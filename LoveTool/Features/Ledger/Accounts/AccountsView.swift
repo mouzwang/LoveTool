@@ -23,20 +23,29 @@ struct AccountsView: View {
     }
 
     var body: some View {
-        let activeLedgerID = ledgerManager.activeLedger(in: modelContext).id
+        let activeLedgerID = ledgerManager.displayedLedger(in: modelContext).id
         let currentAccounts = accounts.filter { $0.ledger?.id == activeLedgerID }
+        let balanceByID = Dictionary(uniqueKeysWithValues: currentAccounts.map {
+            ($0.id, $0.currentBalanceMinor ?? $0.openingBalanceMinor)
+        })
         let accountsByGroup = AccountGrouping.group(currentAccounts)
-        let includedBalances = currentAccounts
-            .filter(\.includesInNetWorth)
-            .map { $0.currentBalanceMinor ?? $0.openingBalanceMinor }
-        let totalAssetsMinor = includedBalances.filter { $0 > 0 }.reduce(0, +)
-        let totalLiabilitiesMinor = -includedBalances.filter { $0 < 0 }.reduce(0, +)
+        let totals = currentAccounts.reduce(into: (assets: Int64.zero, liabilities: Int64.zero)) { result, account in
+            guard account.includesInNetWorth else { return }
+            let bal = balanceByID[account.id] ?? 0
+            if bal > 0 {
+                result.assets += bal
+            } else if bal < 0 {
+                result.liabilities -= bal
+            }
+        }
+        let totalAssetsMinor = totals.assets
+        let totalLiabilitiesMinor = totals.liabilities
         let totalMinor = totalAssetsMinor - totalLiabilitiesMinor
 
         let payableAccounts = accountsByGroup[.payable] ?? []
-        let totalBorrowedMinor = abs(payableAccounts.reduce(0) { $0 + ($1.currentBalanceMinor ?? $1.openingBalanceMinor) })
+        let totalBorrowedMinor = abs(payableAccounts.reduce(0) { $0 + (balanceByID[$1.id] ?? 0) })
         let receivableAccounts = accountsByGroup[.receivable] ?? []
-        let totalLentMinor = abs(receivableAccounts.reduce(0) { $0 + ($1.currentBalanceMinor ?? $1.openingBalanceMinor) })
+        let totalLentMinor = abs(receivableAccounts.reduce(0) { $0 + (balanceByID[$1.id] ?? 0) })
 
         NavigationStack(path: $path) {
             ScrollView {
@@ -124,6 +133,7 @@ struct AccountsView: View {
                                     AccountGroupSection(
                                         group: group,
                                         accounts: groupAccounts,
+                                        balances: groupAccounts.map { balanceByID[$0.id] ?? 0 },
                                         isCollapsed: collapsedGroups.contains(group),
                                         onToggle: {
                                             withAnimation(.easeInOut(duration: 0.18)) {
@@ -183,11 +193,18 @@ enum AccountGrouping {
 private struct AccountGroupSection: View {
     let group: AccountGroup
     let accounts: [Account]
+    let balances: [Int64]
     let isCollapsed: Bool
     let onToggle: () -> Void
 
+    private static let countTextColor = Color(hex: "9A9B9E")
+    private static let totalTextColor = Color(hex: "A6A7A9")
+    private static let badgeTextColor = Color(hex: "A5A6A8")
+    private static let badgeBackgroundColor = Color(hex: "F1F1F2")
+    private static let typeTextColor = Color(hex: "A1A2A5")
+
     private var totalMinor: Int64 {
-        accounts.reduce(0) { $0 + ($1.currentBalanceMinor ?? $1.openingBalanceMinor) }
+        balances.reduce(0, +)
     }
 
     private var displayedTotalMinor: Int64 {
@@ -203,16 +220,16 @@ private struct AccountGroupSection: View {
                         .foregroundStyle(.primary)
                     Text("（\(accounts.count)）")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Color(hex: "9A9B9E"))
+                        .foregroundStyle(Self.countTextColor)
                     Spacer()
                     Text("\(group.balancePrefix): \(MoneyValue.formatted(displayedTotalMinor))")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(hex: "A6A7A9"))
+                        .foregroundStyle(Self.totalTextColor)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Color(hex: "A6A7A9"))
+                        .foregroundStyle(Self.totalTextColor)
                         .rotationEffect(.degrees(isCollapsed ? -90 : 0))
                 }
                 .contentShape(Rectangle())
@@ -232,18 +249,18 @@ private struct AccountGroupSection: View {
                                         if !account.includesInNetWorth {
                                             Text("不计入")
                                                 .font(.system(size: 11, weight: .medium))
-                                                .foregroundStyle(Color(hex: "A5A6A8"))
+                                                .foregroundStyle(Self.badgeTextColor)
                                                 .padding(.horizontal, 5)
                                                 .padding(.vertical, 2)
-                                                .background(Color(hex: "F1F1F2"), in: RoundedRectangle(cornerRadius: 5))
+                                                .background(Self.badgeBackgroundColor, in: RoundedRectangle(cornerRadius: 5))
                                         }
                                     }
                                     Text(account.typeName)
                                         .font(.system(size: 13))
-                                        .foregroundStyle(Color(hex: "A1A2A5"))
+                                        .foregroundStyle(Self.typeTextColor)
                                 }
                                 Spacer(minLength: 8)
-                                Text(MoneyValue.formatted(account.currentBalanceMinor ?? account.openingBalanceMinor))
+                                Text(MoneyValue.formatted(balances[index]))
                                     .font(.system(size: 16, weight: .medium))
                                     .foregroundStyle(.primary)
                             }
@@ -308,11 +325,10 @@ private struct AccountDetailView: View {
     @Environment(TransactionComposer.self) private var composer
     let account: Account
     @State private var showsAIAssistant = false
-    @State private var aiSession: AIAssistantSession
+    @State private var aiSession: AIAssistantSession?
 
     init(account: Account) {
         self.account = account
-        _aiSession = State(initialValue: AIAssistantSession(defaultAccountID: account.id))
     }
 
     var body: some View {
@@ -364,6 +380,9 @@ private struct AccountDetailView: View {
             // Floating action buttons
             VStack(spacing: 12) {
                 BookkeepingActionButton(isAI: true) {
+                    if aiSession == nil {
+                        aiSession = AIAssistantSession(defaultAccountID: account.id)
+                    }
                     showsAIAssistant = true
                 }
                 BookkeepingActionButton {
@@ -383,7 +402,10 @@ private struct AccountDetailView: View {
             AccountBalanceAdjustSheet(account: account)
         }
         .sheet(isPresented: $showsAIAssistant) {
-            AIAssistantView(session: aiSession, defaultAccountName: account.name)
+            AIAssistantView(
+                session: aiSession ?? AIAssistantSession(defaultAccountID: account.id),
+                defaultAccountName: account.name
+            )
         }
         .confirmationDialog("确定归档这个账户？", isPresented: $showsArchiveConfirmation, titleVisibility: .visible) {
             Button("归档", role: .destructive, action: archiveAccount)
@@ -663,9 +685,16 @@ private struct AccountBalanceAdjustSheet: View {
                 )
                 _ = try TransactionWriter.save(draft: draft, in: modelContext)
             } else {
-                let sum = account.postings
-                    .filter { $0.entry?.status == .confirmed }
-                    .reduce(into: Int64.zero) { $0 += $1.amountMinor }
+                let accountID = account.id
+                let confirmed = EntryStatus.confirmed.rawValue
+                var descriptor = FetchDescriptor<Posting>(
+                    predicate: #Predicate<Posting> { posting in
+                        posting.accountIdentifier == accountID && posting.entryStatusRaw == confirmed
+                    }
+                )
+                descriptor.propertiesToFetch = [\.amountMinor]
+                let confirmedPostings = try modelContext.fetch(descriptor)
+                let sum = confirmedPostings.reduce(into: Int64.zero) { $0 += $1.amountMinor }
                 account.openingBalanceMinor = newBal - sum
                 account.currentBalanceMinor = newBal
                 account.updatedAt = .now
@@ -875,9 +904,23 @@ private enum AccountDateFormats {
     }()
 }
 
-private struct AccountPostingItem: Identifiable, Sendable {
+struct AccountPostingItem: Identifiable, Sendable {
+    struct CacheSignature: Equatable, Sendable {
+        let entryUpdatedAt: Date?
+        let refundedMinor: Int64
+        let balanceMinor: Int64
+        let categoryName: String
+        let note: String
+        let transferRoute: String?
+        let discountMinor: Int64?
+        let originalAmountMinor: Int64?
+        let amountMinor: Int64
+        let currencyCode: String
+    }
+
     let id: UUID
     let posting: Posting
+    let signature: CacheSignature
     let balanceMinor: Int64
     let categoryName: String
     let kind: EntryKind
@@ -893,7 +936,7 @@ private struct AccountPostingItem: Identifiable, Sendable {
     let discountText: String?
 }
 
-private struct AccountDaySection: Identifiable {
+struct AccountDaySection: Identifiable {
     let date: Date
     let dateText: String
     let outflowText: String?
@@ -901,7 +944,7 @@ private struct AccountDaySection: Identifiable {
     var id: Date { date }
 }
 
-private struct AccountMonthSection: Identifiable {
+struct AccountMonthSection: Identifiable {
     let monthStart: Date
     let interval: DateInterval
     let monthTitle: String
@@ -912,61 +955,69 @@ private struct AccountMonthSection: Identifiable {
     var id: Date { monthStart }
 }
 
-private struct AccountPostingsSection: View {
-    @Environment(\.modelContext) private var modelContext
-    @Environment(RowSwipeController.self) private var swipeController
-    @Query private var postings: [Posting]
-    @State private var selectedPosting: Posting?
-    @State private var copyingEntry: LedgerEntry?
-    @State private var refundingEntry: LedgerEntry?
-    @State private var deletingPosting: Posting?
-    @State private var alertMessage: String?
-    @State private var userToggledMonths: [Date: Bool] = [:]
-    @State private var isPrefetching = false
-    @State private var sections: [AccountMonthSection] = []
-    @State private var itemCache: [UUID: AccountPostingItem] = [:]
+@MainActor
+enum AccountPostingsSectionBuilder {
+    static func build(
+        postings displayed: [Posting],
+        currentBalanceMinor: Int64,
+        currencyCode: String,
+        itemCache: inout [UUID: AccountPostingItem],
+        in context: ModelContext,
+        calendar: Calendar = .current
+    ) -> [AccountMonthSection] {
+        let trace = PerformanceTrace.begin("LedgerAccountDetailLoad")
+        defer { trace.end() }
 
-    let currentBalanceMinor: Int64
-    let currencyCode: String
-    let limit: Int
-    let onLoadMore: () -> Void
-
-    init(accountID: UUID, currentBalanceMinor: Int64, currencyCode: String, limit: Int, onLoadMore: @escaping () -> Void) {
-        self.currentBalanceMinor = currentBalanceMinor
-        self.currencyCode = currencyCode
-        self.limit = limit
-        self.onLoadMore = onLoadMore
-        var descriptor = FetchDescriptor<Posting>(
-            predicate: #Predicate<Posting> { posting in
-                posting.accountIdentifier == accountID && posting.entryStatusRaw == "confirmed"
-            },
-            sortBy: [SortDescriptor(\Posting.createdAt, order: .reverse)]
-        )
-        descriptor.fetchLimit = limit + 1
-        _postings = Query(descriptor)
-    }
-
-    private var displayedPostings: [Posting] {
-        Array(postings.prefix(limit))
-    }
-
-    private var hasMore: Bool {
-        postings.count > limit
-    }
-
-    private func updateSections() {
-        let displayed = displayedPostings
         guard !displayed.isEmpty else {
-            sections = []
-            return
+            itemCache.removeAll()
+            return []
         }
 
-        let calendar = Calendar.current
         var runningBalances: [UUID: Int64] = [:]
+        runningBalances.reserveCapacity(displayed.count)
         var balance = currentBalanceMinor
+        var transferEntryIDs = Set<UUID>()
+        var visibleIDs = Set<UUID>()
+        visibleIDs.reserveCapacity(displayed.count)
+
         for posting in displayed {
+            visibleIDs.insert(posting.id)
             runningBalances[posting.id] = balance
             balance -= posting.amountMinor
+            if EntryKind(rawValue: posting.entryKindRaw ?? "") == .transfer {
+                if let entryID = posting.entryIdentifier ?? posting.entry?.id {
+                    transferEntryIDs.insert(entryID)
+                }
+            }
+        }
+
+        // Batch-fetch transfer counterparty postings and account names once instead of per-row faulting.
+        var accountNameByID: [UUID: String] = [:]
+        var transferPostingsByEntryID: [UUID: [Posting]] = [:]
+        if !transferEntryIDs.isEmpty {
+            var accountDescriptor = FetchDescriptor<Account>()
+            accountDescriptor.propertiesToFetch = [\.id, \.name]
+            let allAccounts = (try? context.fetch(accountDescriptor)) ?? []
+            accountNameByID = Dictionary(uniqueKeysWithValues: allAccounts.map { ($0.id, $0.name) })
+
+            let idList: [UUID?] = transferEntryIDs.map(Optional.some)
+            var transferDescriptor = FetchDescriptor<Posting>(predicate: #Predicate {
+                idList.contains($0.entryIdentifier)
+            })
+            transferDescriptor.propertiesToFetch = [\.entryIdentifier, \.accountIdentifier, \.amountMinor]
+            let fetchedTransferPostings = (try? context.fetch(transferDescriptor)) ?? []
+            for p in fetchedTransferPostings {
+                if let entryID = p.entryIdentifier {
+                    transferPostingsByEntryID[entryID, default: []].append(p)
+                }
+            }
+        }
+
+        func accountName(for posting: Posting) -> String {
+            if let id = posting.accountIdentifier, let name = accountNameByID[id] {
+                return name
+            }
+            return posting.account?.name ?? "未知账户"
         }
 
         let monthGrouped = Dictionary(grouping: displayed) { posting in
@@ -996,38 +1047,63 @@ private struct AccountPostingsSection: View {
                 }
                 let items = sortedPostings.map { posting -> AccountPostingItem in
                     let bal = runningBalances[posting.id] ?? currentBalanceMinor
-                    if let cached = itemCache[posting.id], cached.balanceMinor == bal {
-                        return cached
-                    }
                     let k = EntryKind(rawValue: posting.entryKindRaw ?? "") ?? .expense
                     let catName = posting.entryCategoryName?.isEmpty == false ? (posting.entryCategoryName ?? "") : k.title
-                    let time = AccountDateFormats.timeFormatter.string(from: posting.occurredAt ?? posting.createdAt)
-                    let sign = posting.amountMinor > 0 ? "+" : ""
-                    let amtStr = "\(sign)\(MoneyValue.formatted(posting.amountMinor, currencyCode: currencyCode))"
-                    let balStr = "余额：\(MoneyValue.formatted(bal, currencyCode: currencyCode))"
+                    let entry = posting.entry
 
-                    var transferRoute: String? = nil
-                    if k == .transfer, let entry = posting.entry {
-                        let source = entry.postings.first(where: { $0.amountMinor < 0 })?.account?.name ?? "未知账户"
-                        let destination = entry.postings.first(where: { $0.amountMinor > 0 })?.account?.name ?? "未知账户"
+                    let transferRoute: String?
+                    if k == .transfer, let entry {
+                        let entryID = posting.entryIdentifier ?? entry.id
+                        let fetched = transferPostingsByEntryID[entryID]
+                        let routePostings = (fetched?.count ?? 0) >= 2 ? (fetched ?? []) : entry.postings
+                        let source = routePostings.first(where: { $0.amountMinor < 0 }).map(accountName(for:)) ?? "未知账户"
+                        let destination = routePostings.first(where: { $0.amountMinor > 0 }).map(accountName(for:)) ?? "未知账户"
                         transferRoute = "\(source) → \(destination)"
+                    } else {
+                        transferRoute = nil
                     }
 
                     let refunded: Int64
-                    if let entry = posting.entry, entry.kind == .expense {
+                    if let entry, entry.kind == .expense {
                         refunded = TransactionMetadataStore.refundedMinor(for: entry.id)
                     } else {
                         refunded = 0
                     }
 
+                    let noteText = entry?.note ?? ""
+                    let discountMinor = entry?.discountMinor
+                    let originalAmountMinor = entry?.originalAmountMinor
+
+                    let signature = AccountPostingItem.CacheSignature(
+                        entryUpdatedAt: entry?.updatedAt,
+                        refundedMinor: refunded,
+                        balanceMinor: bal,
+                        categoryName: catName,
+                        note: noteText,
+                        transferRoute: transferRoute,
+                        discountMinor: discountMinor,
+                        originalAmountMinor: originalAmountMinor,
+                        amountMinor: posting.amountMinor,
+                        currencyCode: currencyCode
+                    )
+
+                    if let cached = itemCache[posting.id], cached.signature == signature {
+                        return cached
+                    }
+
+                    let time = AccountDateFormats.timeFormatter.string(from: posting.occurredAt ?? posting.createdAt)
+                    let sign = posting.amountMinor > 0 ? "+" : ""
+                    let amtStr = "\(sign)\(MoneyValue.formatted(posting.amountMinor, currencyCode: currencyCode))"
+                    let balStr = "余额：\(MoneyValue.formatted(bal, currencyCode: currencyCode))"
+
                     var originalAmountText: String? = nil
                     var discountText: String? = nil
-                    if let entry = posting.entry {
+                    if entry != nil {
                         let amount = abs(posting.amountMinor)
-                        if let orig = entry.originalAmountMinor, orig > amount {
+                        if let orig = originalAmountMinor, orig > amount {
                             originalAmountText = MoneyValue.formatted(orig, currencyCode: currencyCode)
                         }
-                        if let disc = entry.discountMinor, disc > 0 {
+                        if let disc = discountMinor, disc > 0 {
                             discountText = "优惠 \(MoneyValue.formatted(disc, currencyCode: currencyCode))"
                         }
                     }
@@ -1035,17 +1111,18 @@ private struct AccountPostingsSection: View {
                     let item = AccountPostingItem(
                         id: posting.id,
                         posting: posting,
+                        signature: signature,
                         balanceMinor: bal,
                         categoryName: catName,
                         kind: k,
                         timeText: time,
-                        note: posting.entry?.note ?? "",
+                        note: noteText,
                         transferRoute: transferRoute,
                         amountText: amtStr,
                         balanceText: balStr,
                         isPositive: posting.amountMinor > 0,
                         refundedMinor: refunded,
-                        sourceIdentifier: posting.entry?.categorySourceIdentifier,
+                        sourceIdentifier: entry?.categorySourceIdentifier,
                         originalAmountText: originalAmountText,
                         discountText: discountText
                     )
@@ -1078,7 +1155,66 @@ private struct AccountPostingsSection: View {
         }
         .sorted { $0.monthStart > $1.monthStart }
 
-        self.sections = newSections
+        // Prune deleted or no-longer-visible posting IDs so stale rows are never retained.
+        itemCache = itemCache.filter { visibleIDs.contains($0.key) }
+        return newSections
+    }
+}
+
+private struct AccountPostingsSection: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(RowSwipeController.self) private var swipeController
+    @Query private var postings: [Posting]
+    @State private var selectedPosting: Posting?
+    @State private var copyingEntry: LedgerEntry?
+    @State private var refundingEntry: LedgerEntry?
+    @State private var deletingPosting: Posting?
+    @State private var alertMessage: String?
+    @State private var userToggledMonths: [Date: Bool] = [:]
+    @State private var isPrefetching = false
+    @State private var sections: [AccountMonthSection] = []
+    @State private var itemCache: [UUID: AccountPostingItem] = [:]
+
+    private static let loadingHintColor = Color(hex: "B0B1B3")
+    private static let loadedAllColor = Color(hex: "C5C5C8")
+
+    let currentBalanceMinor: Int64
+    let currencyCode: String
+    let limit: Int
+    let onLoadMore: () -> Void
+
+    init(accountID: UUID, currentBalanceMinor: Int64, currencyCode: String, limit: Int, onLoadMore: @escaping () -> Void) {
+        self.currentBalanceMinor = currentBalanceMinor
+        self.currencyCode = currencyCode
+        self.limit = limit
+        self.onLoadMore = onLoadMore
+        var descriptor = FetchDescriptor<Posting>(
+            predicate: #Predicate<Posting> { posting in
+                posting.accountIdentifier == accountID && posting.entryStatusRaw == "confirmed"
+            },
+            sortBy: [SortDescriptor(\Posting.createdAt, order: .reverse)]
+        )
+        descriptor.fetchLimit = limit + 1
+        descriptor.relationshipKeyPathsForPrefetching = [\Posting.entry]
+        _postings = Query(descriptor)
+    }
+
+    private var displayedPostings: [Posting] {
+        Array(postings.prefix(limit))
+    }
+
+    private var hasMore: Bool {
+        postings.count > limit
+    }
+
+    private func updateSections() {
+        sections = AccountPostingsSectionBuilder.build(
+            postings: displayedPostings,
+            currentBalanceMinor: currentBalanceMinor,
+            currencyCode: currencyCode,
+            itemCache: &itemCache,
+            in: modelContext
+        )
     }
 
     private func isMonthExpanded(_ monthStart: Date, recentTwo: Set<Date>) -> Bool {
@@ -1164,7 +1300,7 @@ private struct AccountPostingsSection: View {
                         ProgressView().controlSize(.small)
                         Text("正在载入历史流水...")
                             .font(.system(size: 12))
-                            .foregroundStyle(Color(hex: "B0B1B3"))
+                            .foregroundStyle(Self.loadingHintColor)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
@@ -1174,7 +1310,7 @@ private struct AccountPostingsSection: View {
                 } else if displayedPostings.count >= 20 {
                     Text("已加载全部流水")
                         .font(.system(size: 12))
-                        .foregroundStyle(Color(hex: "C5C5C8"))
+                        .foregroundStyle(Self.loadedAllColor)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 16)
                 }
@@ -1247,6 +1383,9 @@ private struct AccountPostingsSection: View {
             itemCache.removeAll()
             updateSections()
         }
+        .onReceive(NotificationCenter.default.publisher(for: TransactionMetadataStore.refundIndexDidChange)) { _ in
+            updateSections()
+        }
     }
 }
 
@@ -1258,6 +1397,10 @@ private struct AccountMonthCard: View {
     let onCopy: (Posting) -> Void
     let onRefund: (Posting) -> Void
     let onDelete: (Posting) -> Void
+
+    private static let dayHeaderBackground = Color(hex: "FAFAFA")
+    private static let chevronColor = Color(hex: "C5C5C8")
+    private static let rangeBadgeBackground = Color(hex: "F0F1F2")
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1283,7 +1426,7 @@ private struct AccountMonthCard: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
-                        .background(Color(hex: "FAFAFA"))
+                        .background(Self.dayHeaderBackground)
 
                         ForEach(dayGroup.items) { item in
                             SwipeableAccountPostingRow(
@@ -1314,7 +1457,7 @@ private struct AccountMonthCard: View {
                             .font(.system(size: 20, weight: .bold))
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(Color(hex: "C5C5C8"))
+                            .foregroundStyle(Self.chevronColor)
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 3) {
@@ -1331,7 +1474,7 @@ private struct AccountMonthCard: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(Color(hex: "F0F1F2"), in: RoundedRectangle(cornerRadius: 5))
+                        .background(Self.rangeBadgeBackground, in: RoundedRectangle(cornerRadius: 5))
                     Spacer()
                 }
             }
@@ -1407,6 +1550,9 @@ private struct AccountPostingDestination: View {
 private struct AccountPostingRow: View {
     let item: AccountPostingItem
 
+    private static let mutedTagForeground = Color(hex: "A5A6A8")
+    private static let mutedTagBackground = Color(hex: "F1F1F2")
+
     var body: some View {
         HStack(alignment: .transactionSummaryCenter, spacing: 12) {
             TransactionCategoryIconView(
@@ -1439,10 +1585,10 @@ private struct AccountPostingRow: View {
                 if let discount = item.discountText {
                     Text(discount)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color(hex: "A5A6A8"))
+                        .foregroundStyle(Self.mutedTagForeground)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
-                        .background(Color(hex: "F1F1F2"), in: RoundedRectangle(cornerRadius: 4))
+                        .background(Self.mutedTagBackground, in: RoundedRectangle(cornerRadius: 4))
                 }
                 if item.refundedMinor > 0 {
                     Text("已退款 \(MoneyValue.formatted(item.refundedMinor))")
@@ -1459,8 +1605,8 @@ private struct AccountPostingRow: View {
                     if let original = item.originalAmountText {
                         Text(original)
                             .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(Color(hex: "A5A6A8"))
-                            .strikethrough(true, color: Color(hex: "A5A6A8"))
+                            .foregroundStyle(Self.mutedTagForeground)
+                            .strikethrough(true, color: Self.mutedTagForeground)
                     }
                     Text(item.amountText)
                         .font(.system(size: 16, weight: .medium))

@@ -13,8 +13,12 @@ struct LedgerToolView: View {
     @Environment(TransactionCatalog.self) private var catalog
     @State private var recurringRouter = RecurringNotificationRouter.shared
     @State private var selectedTab: RootTab = .ledger
+    @State private var mountedTabs: Set<RootTab> = [.ledger]
+    @State private var tabSwitchTrace = PerformanceTrace.PendingInterval()
     @State private var showsAccountCreation = false
     @State private var showsAIAssistant = false
+    @State private var quickEntryDidSave = false
+    @State private var quickEntryAffectedAccountIDs: Set<UUID> = []
     @State private var rowSwipeController = RowSwipeController()
     @Environment(QuickEntryRouter.self) private var quickEntryRouter
     @State private var hidesBottomBar = false
@@ -27,10 +31,12 @@ struct LedgerToolView: View {
         ZStack(alignment: .bottom) {
             RootTabContent(
                 selectedTab: selectedTab,
+                mountedTabs: mountedTabs,
                 onAddAccount: { showsAccountCreation = true },
                 onLedgerNavigationChanged: { ledgerNavigated = $0 },
                 onAccountNavigationChanged: { hidesBottomBar = $0 }
             )
+            .equatable()
 
             if showsTabBar {
                 HStack(spacing: 0) {
@@ -38,17 +44,20 @@ struct LedgerToolView: View {
                         title: "账本",
                         systemSymbol: "list.bullet.rectangle.portrait",
                         isSelected: selectedTab == .ledger
-                    ) { selectedTab = .ledger }
+                    ) { selectTab(.ledger) }
+                    .equatable()
                     BottomTabButton(
                         title: "资产",
                         systemSymbol: "square.stack.3d.up.fill",
                         isSelected: selectedTab == .assets
-                    ) { selectedTab = .assets }
+                    ) { selectTab(.assets) }
+                    .equatable()
                     BottomTabButton(
                         title: "统计",
                         systemSymbol: "chart.bar.fill",
                         isSelected: selectedTab == .statistics
-                    ) { selectedTab = .statistics }
+                    ) { selectTab(.statistics) }
+                    .equatable()
 
                 }
                 .frame(height: 56)
@@ -73,9 +82,19 @@ struct LedgerToolView: View {
             AIAssistantView(manager: aiManager)
         }
         .sheet(isPresented: $router.showQuickEntry, onDismiss: {
-            catalog.refresh(from: modelContext)
+            if quickEntryDidSave {
+                let affected = quickEntryAffectedAccountIDs
+                quickEntryDidSave = false
+                quickEntryAffectedAccountIDs = []
+                if !affected.isEmpty {
+                    catalog.refreshAccountBalances(affectedIDs: affected, in: modelContext)
+                }
+            }
         }) {
-            QuickEntrySheet()
+            QuickEntrySheet(onSaved: { accountID in
+                quickEntryDidSave = true
+                quickEntryAffectedAccountIDs.insert(accountID)
+            })
         }
         .sheet(isPresented: $recurring.showsRules) {
             NavigationStack {
@@ -90,6 +109,7 @@ struct LedgerToolView: View {
         .environment(rowSwipeController)
         .onChange(of: selectedTab) { _, _ in
             rowSwipeController.closeAll()
+            tabSwitchTrace.end()
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
@@ -100,6 +120,13 @@ struct LedgerToolView: View {
         }
         .environment(\.colorScheme, .light)
         .onAppear { PerformanceTrace.markLaunchInteractive() }
+        .onDisappear { tabSwitchTrace.end() }
+    }
+
+    private func selectTab(_ tab: RootTab) {
+        if tab != selectedTab { tabSwitchTrace.begin("LedgerTabSwitch") }
+        mountedTabs.insert(tab)
+        selectedTab = tab
     }
 
     private var showsTabBar: Bool {
@@ -113,33 +140,44 @@ struct LedgerToolView: View {
 /// Keeps the expensive tab trees outside the composer's observation scope.
 /// Changing `TransactionComposer.isPresented` therefore updates only the
 /// floating controls and editor overlay, while each tab retains navigation
-/// and scroll state.
-private struct RootTabContent: View {
+/// and scroll state once mounted.
+/// Note: Closures ignored by `==` (`onAddAccount`, `onLedgerNavigationChanged`,
+/// `onAccountNavigationChanged`) must only capture `@State` setters.
+private struct RootTabContent: View, Equatable {
     let selectedTab: RootTab
+    let mountedTabs: Set<RootTab>
     let onAddAccount: () -> Void
     let onLedgerNavigationChanged: (Bool) -> Void
     let onAccountNavigationChanged: (Bool) -> Void
 
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.selectedTab == rhs.selectedTab && lhs.mountedTabs == rhs.mountedTabs
+    }
+
     var body: some View {
         ZStack {
-            LedgerHomeView(onAdd: {}, onNavigationDepthChanged: onLedgerNavigationChanged)
-                .zIndex(selectedTab == .ledger ? 1 : 0)
-                .opacity(selectedTab == .ledger ? 1 : 0)
-                .allowsHitTesting(selectedTab == .ledger)
-                .accessibilityHidden(selectedTab != .ledger)
-            AccountsView(onAdd: onAddAccount, onNavigationDepthChanged: onAccountNavigationChanged)
-                .zIndex(selectedTab == .assets ? 1 : 0)
-                .opacity(selectedTab == .assets ? 1 : 0)
-                .allowsHitTesting(selectedTab == .assets)
-                .accessibilityHidden(selectedTab != .assets)
-            StatisticsView()
-                .zIndex(selectedTab == .statistics ? 1 : 0)
-                .opacity(selectedTab == .statistics ? 1 : 0)
-                .allowsHitTesting(selectedTab == .statistics)
-                .accessibilityHidden(selectedTab != .statistics)
-
+            if mountedTabs.contains(.ledger) {
+                LedgerHomeView(onAdd: {}, onNavigationDepthChanged: onLedgerNavigationChanged)
+                    .zIndex(selectedTab == .ledger ? 1 : 0)
+                    .opacity(selectedTab == .ledger ? 1 : 0)
+                    .allowsHitTesting(selectedTab == .ledger)
+                    .accessibilityHidden(selectedTab != .ledger)
+            }
+            if mountedTabs.contains(.assets) {
+                AccountsView(onAdd: onAddAccount, onNavigationDepthChanged: onAccountNavigationChanged)
+                    .zIndex(selectedTab == .assets ? 1 : 0)
+                    .opacity(selectedTab == .assets ? 1 : 0)
+                    .allowsHitTesting(selectedTab == .assets)
+                    .accessibilityHidden(selectedTab != .assets)
+            }
+            if mountedTabs.contains(.statistics) {
+                StatisticsView()
+                    .zIndex(selectedTab == .statistics ? 1 : 0)
+                    .opacity(selectedTab == .statistics ? 1 : 0)
+                    .allowsHitTesting(selectedTab == .statistics)
+                    .accessibilityHidden(selectedTab != .statistics)
+            }
         }
-
     }
 }
 
@@ -225,12 +263,22 @@ private struct TransactionLauncherButton: View {
     }
 }
 
-private struct BottomTabButton: View {
+/// Note: The `action` closure ignored by `==` must only capture `@State` setters.
+private struct BottomTabButton: View, Equatable {
     let title: String
     let systemSymbol: String
     let isSelected: Bool
     var selectedTint: Color = AppTheme.blue
     let action: () -> Void
+
+    private static let unselectedTint = Color(hex: "A6A6A8")
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.title == rhs.title
+            && lhs.systemSymbol == rhs.systemSymbol
+            && lhs.isSelected == rhs.isSelected
+            && lhs.selectedTint == rhs.selectedTint
+    }
 
     var body: some View {
         Button(action: action) {
@@ -241,7 +289,7 @@ private struct BottomTabButton: View {
                 Text(title)
                     .font(.system(size: 10, weight: .medium))
             }
-            .foregroundStyle(isSelected ? selectedTint : Color(hex: "A6A6A8"))
+            .foregroundStyle(isSelected ? selectedTint : Self.unselectedTint)
             .frame(maxWidth: .infinity)
         }
         .accessibilityLabel(title)

@@ -7,6 +7,7 @@ struct LedgerHomeView: View {
     @Environment(RowSwipeController.self) private var swipeController
     @Environment(SyncEngine.self) private var syncEngine
     @State private var month = Date()
+    @State private var monthSwitchTrace = PerformanceTrace.PendingInterval()
     @State private var path = NavigationPath()
     @State private var isSearchActive = false
     @State private var searchText = ""
@@ -25,7 +26,7 @@ struct LedgerHomeView: View {
     }
 
     var body: some View {
-        let activeLedger = ledgerManager.activeLedger(in: modelContext)
+        let activeLedger = ledgerManager.displayedLedger(in: modelContext)
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -166,6 +167,7 @@ struct LedgerHomeView: View {
                         onNavigationDepthChanged: onNavigationDepthChanged
                     )
                     .id("\(ledgerManager.activeLedgerID?.uuidString ?? "default")-\(Calendar.current.dateInterval(of: .month, for: month)?.start.timeIntervalSince1970 ?? 0)")
+                    .onAppear { monthSwitchTrace.end() }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
@@ -206,6 +208,7 @@ struct LedgerHomeView: View {
                 onNavigationDepthChanged(!newPath.isEmpty)
             }
             .onDisappear {
+                monthSwitchTrace.end()
                 scrollIdleTask?.cancel()
                 syncEngine.setForegroundInteraction("ledger-scroll", active: false)
             }
@@ -213,7 +216,9 @@ struct LedgerHomeView: View {
     }
 
     private func moveMonth(_ value: Int) {
-        month = Calendar.current.date(byAdding: .month, value: value, to: month) ?? month
+        let next = Calendar.current.date(byAdding: .month, value: value, to: month) ?? month
+        if next != month { monthSwitchTrace.begin("LedgerMonthSwitch") }
+        month = next
     }
 }
 
@@ -222,6 +227,8 @@ private struct LedgerMonthContent: View {
     @Environment(ActiveLedgerManager.self) private var ledgerManager
     @Environment(RowSwipeController.self) private var swipeController
     @Query private var entries: [LedgerEntry]
+    @State private var showsExpenseList = false
+    @State private var searchCache = LedgerMonthSearchCache()
     let month: Date
     let activeLedgerID: UUID
     let includesLegacyEntries: Bool
@@ -239,14 +246,16 @@ private struct LedgerMonthContent: View {
         let start = interval?.start ?? month
         let end = interval?.end ?? month
         let confirmed = EntryStatus.confirmed.rawValue
-        _entries = Query(
-            filter: #Predicate<LedgerEntry> { entry in
+        var descriptor = FetchDescriptor<LedgerEntry>(
+            predicate: #Predicate<LedgerEntry> { entry in
                 entry.statusRaw == confirmed
                     && entry.occurredAt >= start
                     && entry.occurredAt < end
             },
-            sort: [SortDescriptor(\LedgerEntry.occurredAt, order: .reverse)]
+            sortBy: [SortDescriptor(\LedgerEntry.occurredAt, order: .reverse)]
         )
+        descriptor.relationshipKeyPathsForPrefetching = [\.postings]
+        _entries = Query(descriptor)
         self.month = month
         self.activeLedgerID = activeLedgerID
         self.includesLegacyEntries = includesLegacyEntries
@@ -255,7 +264,7 @@ private struct LedgerMonthContent: View {
     }
 
     private var currentLedger: Ledger {
-        ledgerManager.activeLedger(in: modelContext)
+        ledgerManager.displayedLedger(in: modelContext)
     }
 
     var body: some View {
@@ -268,70 +277,223 @@ private struct LedgerMonthContent: View {
             )
         }
 
-        if !searchText.isEmpty {
-            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let filtered: [LedgerEntry] = currentScopedEntries.filter { entry in
-                if entry.categoryName.localizedCaseInsensitiveContains(query) { return true }
-                if entry.note.localizedCaseInsensitiveContains(query) { return true }
-                if let account = entry.accountDisplayText, account.localizedCaseInsensitiveContains(query) { return true }
-                if entry.postings.contains(where: { $0.account?.name.localizedCaseInsensitiveContains(query) == true }) { return true }
-                let raw = String(Double(entry.amountMinor) / 100.0)
-                if raw.contains(query) { return true }
-                let intPart = String(entry.amountMinor / 100)
-                if intPart.contains(query) { return true }
-                return false
-            }
+        Group {
+            if !searchText.isEmpty {
+                let filtered = searchCache.matches(in: currentScopedEntries, searchText: searchText)
 
-            HStack {
-                Text("\(month, format: .dateTime.month())搜索 · 找到 \(filtered.count) 条")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(AppTheme.secondaryText)
-                Spacer()
-            }
-            .padding(.horizontal, 4)
-
-            if filtered.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 36))
-                        .foregroundStyle(Color(hex: "D5D5D7"))
-                    Text("本月未找到包含“\(searchText)”的账单")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Color(hex: "8D8D92"))
+                HStack {
+                    Text("\(month, format: .dateTime.month())搜索 · 找到 \(filtered.count) 条")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(AppTheme.secondaryText)
+                    Spacer()
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 60)
-            } else {
-                TransactionRows(entries: filtered, onNavigationDepthChanged: onNavigationDepthChanged)
-            }
-        } else {
-            let summary = LedgerMath.monthSummary(entries: currentScopedEntries, containing: month)
-            NavigationLink {
-                TransactionListView(entries: currentScopedEntries.filter { $0.kind == .expense })
-                    .onAppear { swipeController.closeAll() }
-            } label: {
-                SummaryCard(
-                    title: "总支出",
-                    value: MoneyValue.formatted(summary.expenseMinor, currencyCode: active.currencyCode),
-                    firstFooter: "总收入 \(MoneyValue.formatted(summary.incomeMinor, currencyCode: active.currencyCode))",
-                    secondFooter: "月结余 \(MoneyValue.formatted(summary.balanceMinor, currencyCode: active.currencyCode))",
-                    showsPager: true
-                )
-            }
-            .buttonStyle(.tactile)
-            .accessibilityLabel("查看本月支出明细")
+                .padding(.horizontal, 4)
 
-            if currentScopedEntries.isEmpty {
-                Text("本月暂无数据")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color(hex: "D5D5D7"))
+                if filtered.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 36))
+                            .foregroundStyle(Color(hex: "D5D5D7"))
+                        Text("本月未找到包含“\(searchText)”的账单")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Color(hex: "8D8D92"))
+                    }
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 84)
-                    .accessibilityIdentifier("ledger-empty-state")
+                    .padding(.top, 60)
+                } else {
+                    TransactionRows(entries: filtered, onNavigationDepthChanged: onNavigationDepthChanged)
+                }
             } else {
-                TransactionRows(entries: currentScopedEntries, onNavigationDepthChanged: onNavigationDepthChanged)
+                let projection = LedgerMonthProjection(entries: currentScopedEntries)
+                let summary = projection.summary
+                Button {
+                    swipeController.closeAll()
+                    showsExpenseList = true
+                } label: {
+                    SummaryCard(
+                        title: "总支出",
+                        value: MoneyValue.formatted(summary.expenseMinor, currencyCode: active.currencyCode),
+                        firstFooter: "总收入 \(MoneyValue.formatted(summary.incomeMinor, currencyCode: active.currencyCode))",
+                        secondFooter: "月结余 \(MoneyValue.formatted(summary.balanceMinor, currencyCode: active.currencyCode))",
+                        showsPager: true
+                    )
+                }
+                .buttonStyle(.tactile)
+                .accessibilityLabel("查看本月支出明细")
+
+                if currentScopedEntries.isEmpty {
+                    Text("本月暂无数据")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color(hex: "D5D5D7"))
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 84)
+                        .accessibilityIdentifier("ledger-empty-state")
+                } else {
+                    TransactionRows(projection: projection, onNavigationDepthChanged: onNavigationDepthChanged)
+                }
             }
         }
+        .navigationDestination(isPresented: $showsExpenseList) {
+            TransactionListView(entries: currentScopedEntries.filter { $0.kind == .expense })
+                .onAppear { swipeController.closeAll() }
+        }
+        .onChange(of: showsExpenseList) { _, shown in
+            onNavigationDepthChanged(shown)
+        }
+    }
+}
+
+enum LedgerMonthSearch {
+    static func matches(in entries: [LedgerEntry], searchText: String) -> [LedgerEntry] {
+        guard !searchText.isEmpty else { return entries }
+        let trace = PerformanceTrace.begin("LedgerMonthSearch")
+        defer { trace.end() }
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return entries.filter { entry in
+            if entry.categoryName.localizedCaseInsensitiveContains(query) { return true }
+            if entry.note.localizedCaseInsensitiveContains(query) { return true }
+            if let account = entry.accountDisplayText, account.localizedCaseInsensitiveContains(query) { return true }
+            if entry.postings.contains(where: { $0.account?.name.localizedCaseInsensitiveContains(query) == true }) { return true }
+            let raw = String(Double(entry.amountMinor) / 100.0)
+            if raw.contains(query) { return true }
+            let intPart = String(entry.amountMinor / 100)
+            if intPart.contains(query) { return true }
+            return false
+        }
+    }
+}
+
+/// Caches per-entry searchable text and formatted amount strings for in-month search.
+/// Automatically invalidates whenever the entry list, any entry's `updatedAt`,
+/// or any posting-associated account name changes.
+@MainActor
+final class LedgerMonthSearchCache {
+    private static let fieldSeparator = "\u{1F}"
+
+    private struct EntryToken: Equatable {
+        let id: UUID
+        let updatedAt: Date
+    }
+
+    private struct AccountSnapshot {
+        let account: Account
+        let name: String
+    }
+
+    private struct Record {
+        let entry: LedgerEntry
+        let searchableText: String
+        let fields: [String]
+        let amountRaw: String
+        let amountInt: String
+    }
+
+    private var entryTokens: [EntryToken] = []
+    private var accountSnapshots: [AccountSnapshot] = []
+    private var records: [Record] = []
+    private var isBuilt = false
+
+    func matches(in entries: [LedgerEntry], searchText: String) -> [LedgerEntry] {
+        guard !searchText.isEmpty else { return entries }
+        let trace = PerformanceTrace.begin("LedgerMonthSearch")
+        defer { trace.end() }
+
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return [] }
+
+        ensureIndex(for: entries)
+
+        let usesIndividualCheck = query.contains(Self.fieldSeparator)
+        var result: [LedgerEntry] = []
+        for record in records {
+            if usesIndividualCheck {
+                if record.fields.contains(where: { $0.localizedCaseInsensitiveContains(query) }) {
+                    result.append(record.entry)
+                    continue
+                }
+            } else if record.searchableText.localizedCaseInsensitiveContains(query) {
+                result.append(record.entry)
+                continue
+            }
+            if record.amountRaw.contains(query) || record.amountInt.contains(query) {
+                result.append(record.entry)
+            }
+        }
+        return result
+    }
+
+    func invalidate() {
+        isBuilt = false
+        entryTokens = []
+        accountSnapshots = []
+        records = []
+    }
+
+    private func ensureIndex(for entries: [LedgerEntry]) {
+        if isBuilt && isValid(for: entries) {
+            return
+        }
+        rebuild(for: entries)
+    }
+
+    private func isValid(for entries: [LedgerEntry]) -> Bool {
+        guard entries.count == entryTokens.count else { return false }
+        for (entry, token) in zip(entries, entryTokens) {
+            if entry.id != token.id || entry.updatedAt != token.updatedAt {
+                return false
+            }
+        }
+        for snapshot in accountSnapshots {
+            if snapshot.account.isDeleted || snapshot.account.name != snapshot.name {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func rebuild(for entries: [LedgerEntry]) {
+        var newTokens: [EntryToken] = []
+        newTokens.reserveCapacity(entries.count)
+        var newRecords: [Record] = []
+        newRecords.reserveCapacity(entries.count)
+        var seenAccounts: [UUID: AccountSnapshot] = [:]
+
+        for entry in entries {
+            newTokens.append(EntryToken(id: entry.id, updatedAt: entry.updatedAt))
+
+            var fields: [String] = []
+            fields.reserveCapacity(4)
+            if !entry.categoryName.isEmpty { fields.append(entry.categoryName) }
+            if !entry.note.isEmpty { fields.append(entry.note) }
+            if let display = entry.accountDisplayText, !display.isEmpty { fields.append(display) }
+            for posting in entry.postings {
+                if let account = posting.account {
+                    let accountName = account.name
+                    if seenAccounts[account.id] == nil {
+                        seenAccounts[account.id] = AccountSnapshot(account: account, name: accountName)
+                    }
+                    if !accountName.isEmpty {
+                        fields.append(accountName)
+                    }
+                }
+            }
+
+            let searchableText = fields.joined(separator: Self.fieldSeparator)
+            let amountRaw = String(Double(entry.amountMinor) / 100.0)
+            let amountInt = String(entry.amountMinor / 100)
+            newRecords.append(Record(
+                entry: entry,
+                searchableText: searchableText,
+                fields: fields,
+                amountRaw: amountRaw,
+                amountInt: amountInt
+            ))
+        }
+
+        entryTokens = newTokens
+        accountSnapshots = Array(seenAccounts.values)
+        records = newRecords
+        isBuilt = true
     }
 }
 
@@ -365,16 +527,43 @@ enum TransactionListItem: Identifiable {
 struct LedgerMonthProjection {
     let dayGroups: [TransactionDayGroup]
     let items: [TransactionListItem]
+    let summary: LedgerMonthSummary
 
     init(entries: [LedgerEntry], calendar: Calendar = .current) {
         PerformanceTrace.beginMonthProjection(count: entries.count)
-        let grouped = Dictionary(grouping: entries) { calendar.startOfDay(for: $0.occurredAt) }
-        dayGroups = grouped.map { date, dayEntries in
-            let sortedEntries = dayEntries.sorted { $0.occurredAt > $1.occurredAt }
-            let summary = LedgerMath.daySummary(entries: sortedEntries)
-            let summaryText = "支 \(MoneyValue.formatted(summary.expenseMinor))  收 \(MoneyValue.formatted(summary.incomeMinor))"
-            return TransactionDayGroup(date: date, entries: sortedEntries, summaryText: summaryText)
-        }.sorted { $0.date > $1.date }
+        var datedEntries = entries.map { (entry: $0, date: $0.occurredAt) }
+        if zip(datedEntries, datedEntries.dropFirst()).contains(where: { $0.date < $1.date }) {
+            datedEntries.sort { $0.date > $1.date }
+        }
+
+        var groups: [TransactionDayGroup] = []
+        var day: DateInterval?
+        var dayEntries: [LedgerEntry] = []
+        var totals = LedgerSummaryTotals()
+        var monthTotals = LedgerSummaryTotals()
+
+        func appendDay() {
+            guard let day, !dayEntries.isEmpty else { return }
+            let summary = totals.summary
+            monthTotals.add(summary)
+            let text = "支 \(MoneyValue.formatted(summary.expenseMinor))  收 \(MoneyValue.formatted(summary.incomeMinor))"
+            groups.append(TransactionDayGroup(date: day.start, entries: dayEntries, summaryText: text))
+        }
+
+        for (entry, date) in datedEntries {
+            if day.map({ date < $0.start || date >= $0.end }) ?? true {
+                appendDay()
+                day = calendar.dateInterval(of: .day, for: date)
+                    ?? DateInterval(start: calendar.startOfDay(for: date), duration: 0)
+                dayEntries = []
+                totals = LedgerSummaryTotals()
+            }
+            dayEntries.append(entry)
+            totals.include(entry)
+        }
+        appendDay()
+        dayGroups = groups
+        summary = monthTotals.summary
 
         var flattened: [TransactionListItem] = []
         flattened.reserveCapacity(entries.count + dayGroups.count * 2)
@@ -400,15 +589,17 @@ private struct TransactionRows: View {
     @State private var alertMessage: String?
     @State private var refundIndexRevision = 0
 
-    let entries: [LedgerEntry]
     let onNavigationDepthChanged: (Bool) -> Void
     private let projection: LedgerMonthProjection
 
     init(entries: [LedgerEntry], onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in }) {
-        self.entries = entries
         self.onNavigationDepthChanged = onNavigationDepthChanged
-
         self.projection = LedgerMonthProjection(entries: entries)
+    }
+
+    init(projection: LedgerMonthProjection, onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in }) {
+        self.onNavigationDepthChanged = onNavigationDepthChanged
+        self.projection = projection
     }
 
     var body: some View {
@@ -438,7 +629,7 @@ private struct TransactionRows: View {
                     ))
 
                 case .entry(let entry, let isLastInDay):
-                    VStack(spacing: 0) {
+                    let rowCard = VStack(spacing: 0) {
                         SwipeableTransactionRow(
                             entry: entry,
                             onOpen: { selectedEntry = entry },
@@ -455,10 +646,15 @@ private struct TransactionRows: View {
                         if !isLastInDay { Divider().padding(.leading, 54) }
                     }
                     .background(.white)
-                    .clipShape(UnevenRoundedRectangle(
-                        bottomLeadingRadius: isLastInDay ? AppTheme.cardRadius : 0,
-                        bottomTrailingRadius: isLastInDay ? AppTheme.cardRadius : 0
-                    ))
+
+                    if isLastInDay {
+                        rowCard.clipShape(UnevenRoundedRectangle(
+                            bottomLeadingRadius: AppTheme.cardRadius,
+                            bottomTrailingRadius: AppTheme.cardRadius
+                        ))
+                    } else {
+                        rowCard
+                    }
 
                 case .daySpacing:
                     Color.clear.frame(height: 12)
@@ -540,13 +736,14 @@ private struct SwipeableTransactionRow: View {
                 }
             )
         } content: {
-            TransactionRow(entry: entry)
+            let formattedAmount = MoneyValue.formatted(entry.amountMinor)
+            TransactionRow(entry: entry, formattedAmount: formattedAmount)
                 .frame(maxWidth: .infinity)
                 .background(Color.white)
                 .contentShape(Rectangle())
                 .accessibilityElement(children: .ignore)
                 .accessibilityIdentifier("transaction-row")
-                .accessibilityLabel(transactionAccessibilityLabel)
+                .accessibilityLabel(transactionAccessibilityLabel(formattedAmount: formattedAmount))
                 .onTapGesture {
                     if offset == 0 {
                         onOpen()
@@ -562,10 +759,10 @@ private struct SwipeableTransactionRow: View {
         withAnimation(.snappy(duration: 0.18)) { offset = 0 }
     }
 
-    private var transactionAccessibilityLabel: String {
+    private func transactionAccessibilityLabel(formattedAmount: String) -> String {
         let category = entry.categoryName.isEmpty ? entry.kind.title : entry.categoryName
         let sign = entry.kind == .expense ? "-" : entry.kind == .income ? "+" : ""
-        var label = "\(category)，\(sign)\(MoneyValue.formatted(entry.amountMinor))"
+        var label = "\(category)，\(sign)\(formattedAmount)"
         if !entry.note.isEmpty {
             label += "，备注 \(entry.note)"
         }
@@ -576,6 +773,10 @@ private struct SwipeableTransactionRow: View {
 struct TransactionRow: View {
     let entry: LedgerEntry
     var showsLedger: Bool = false
+    var formattedAmount: String? = nil
+
+    private static let mutedTagForeground = Color(hex: "A5A6A8")
+    private static let mutedTagBackground = Color(hex: "F1F1F2")
 
     private var accountText: String {
         let baseAccount: String
@@ -617,10 +818,10 @@ struct TransactionRow: View {
                 if let discount = entry.discountMinor, discount > 0 {
                     Text("优惠 \(MoneyValue.formatted(discount))")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color(hex: "A5A6A8"))
+                        .foregroundStyle(Self.mutedTagForeground)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
-                        .background(Color(hex: "F1F1F2"), in: RoundedRectangle(cornerRadius: 4))
+                        .background(Self.mutedTagBackground, in: RoundedRectangle(cornerRadius: 4))
                 }
                 let refundedMinor = TransactionMetadataStore.refundedMinor(for: entry.id)
                 if entry.kind == .expense, refundedMinor > 0 {
@@ -638,10 +839,11 @@ struct TransactionRow: View {
                     if let original = entry.originalAmountMinor, original > entry.amountMinor {
                         Text(MoneyValue.formatted(original))
                             .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(Color(hex: "A5A6A8"))
-                            .strikethrough(true, color: Color(hex: "A5A6A8"))
+                            .foregroundStyle(Self.mutedTagForeground)
+                            .strikethrough(true, color: Self.mutedTagForeground)
                     }
-                    Text("\(entry.kind == .expense ? "-" : (entry.kind == .income || entry.kind == .refund) ? "+" : "")\(MoneyValue.formatted(entry.amountMinor))")
+                    let amountText = formattedAmount ?? MoneyValue.formatted(entry.amountMinor)
+                    Text("\(entry.kind == .expense ? "-" : (entry.kind == .income || entry.kind == .refund) ? "+" : "")\(amountText)")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle((entry.kind == .income || entry.kind == .refund) ? AppTheme.income : .primary)
                 }
@@ -670,11 +872,12 @@ private enum LedgerRowFormatting {
 
 private struct TransactionListView: View {
     let entries: [LedgerEntry]
+    @State private var selectedEntry: LedgerEntry?
 
     var body: some View {
         List(entries) { entry in
-            NavigationLink {
-                TransactionDetailView(entry: entry)
+            Button {
+                selectedEntry = entry
             } label: {
                 HStack {
                     VStack(alignment: .leading) {
@@ -686,8 +889,17 @@ private struct TransactionListView: View {
                     Spacer()
                     Text(MoneyValue.formatted(entry.amountMinor))
                         .monospacedDigit()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
                 }
+                .foregroundStyle(.primary)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+        }
+        .navigationDestination(item: $selectedEntry) { entry in
+            TransactionDetailView(entry: entry)
         }
         .overlay {
             if entries.isEmpty { ContentUnavailableView("本月暂无数据", systemImage: "tray") }

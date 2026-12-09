@@ -130,19 +130,18 @@ struct AIThinkingProcess: Equatable {
     var isCollapsed: Bool = true
 
     static func makeSummary(from text: String) -> String {
-        let clean = text.replacingOccurrences(of: "<think>", with: "")
-            .replacingOccurrences(of: "</think>", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return "正在思考…" }
-        let lines = clean.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        if let lastLine = lines.last {
-            let maxLen = 45
-            if lastLine.count > maxLen {
-                return String(lastLine.prefix(maxLen)) + "…"
+        var end = text.endIndex
+        while end > text.startIndex {
+            let separator = text[..<end].lastIndex(where: \.isNewline)
+            let start = separator.map { text.index(after: $0) } ?? text.startIndex
+            let clean = text[start..<end].replacingOccurrences(of: "<think>", with: "")
+                .replacingOccurrences(of: "</think>", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            if !clean.isEmpty {
+                let prefix = clean.prefix(46)
+                return prefix.count == 46 ? String(prefix.prefix(45)) + "…" : clean
             }
-            return lastLine
+            end = separator ?? text.startIndex
         }
         return "正在思考…"
     }
@@ -237,8 +236,11 @@ enum AIOptionExtractor {
     }
 
     static func rankAccountsByUsage(accounts: [Account], context: ModelContext) -> [Account] {
+        guard !accounts.isEmpty else { return [] }
         var descriptor = FetchDescriptor<LedgerEntry>(sortBy: [SortDescriptor(\.occurredAt, order: .reverse)])
         descriptor.fetchLimit = 100
+        descriptor.propertiesToFetch = [\.id, \.accountDisplayText]
+        descriptor.relationshipKeyPathsForPrefetching = [\.postings]
         let recentEntries = (try? context.fetch(descriptor)) ?? []
 
         var usageCount: [String: Int] = [:]
@@ -246,20 +248,15 @@ enum AIOptionExtractor {
         var usageCountByID: [UUID: Int] = [:]
         var recencyIndexByID: [UUID: Int] = [:]
 
-        for (idx, entry) in recentEntries.enumerated() {
-            if let accountName = entry.accountDisplayText, !accountName.isEmpty {
-                usageCount[accountName, default: 0] += 1
-                if recencyIndex[accountName] == nil {
-                    recencyIndex[accountName] = idx
-                }
+        for (index, entry) in recentEntries.enumerated() {
+            if let name = entry.accountDisplayText, !name.isEmpty {
+                usageCount[name, default: 0] += 1
+                if recencyIndex[name] == nil { recencyIndex[name] = index }
             }
             for posting in entry.postings {
-                if let accountID = posting.accountIdentifier ?? posting.account?.id {
-                    usageCountByID[accountID, default: 0] += 1
-                    if recencyIndexByID[accountID] == nil {
-                        recencyIndexByID[accountID] = idx
-                    }
-                }
+                guard let id = posting.accountIdentifier ?? posting.account?.id else { continue }
+                usageCountByID[id, default: 0] += 1
+                recencyIndexByID[id] = min(recencyIndexByID[id] ?? index, index)
             }
         }
 
@@ -311,16 +308,33 @@ enum AIOptionExtractor {
     }
 
     static func detectClarificationKind(text: String, options: [String], context: ModelContext) -> AIClarificationKind {
-        let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
-        let selectableAccountNames = Set(accounts.filter { !$0.isArchived && $0.isSelectable }.map(\.name))
-        if options.contains(where: { selectableAccountNames.contains($0) }) {
-            return .account
-        }
+        var selectableAccountNames: Set<String> = []
+        var categoryNames: Set<String> = []
+        if !options.isEmpty {
+            let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
+            selectableAccountNames = Set(accounts.filter { !$0.isArchived && $0.isSelectable }.map(\.name))
+            if options.contains(where: { selectableAccountNames.contains($0) }) { return .account }
 
-        let categories = (try? context.fetch(FetchDescriptor<LedgerCategory>())) ?? []
-        let categoryNames = Set(categories.filter { !$0.isArchived }.map(\.name))
-        if options.contains(where: { categoryNames.contains($0) }) {
-            return .category
+            let categories = (try? context.fetch(FetchDescriptor<LedgerCategory>())) ?? []
+            categoryNames = Set(categories.filter { !$0.isArchived }.map(\.name))
+        }
+        return detectClarificationKind(
+            text: text,
+            options: options,
+            selectableAccountNames: selectableAccountNames,
+            categoryNames: categoryNames
+        )
+    }
+
+    static func detectClarificationKind(
+        text: String,
+        options: [String],
+        selectableAccountNames: Set<String>,
+        categoryNames: Set<String>
+    ) -> AIClarificationKind {
+        if !options.isEmpty {
+            if options.contains(where: { selectableAccountNames.contains($0) }) { return .account }
+            if options.contains(where: { categoryNames.contains($0) }) { return .category }
         }
 
         let askingAccount = text.contains("账户") || text.contains("哪个卡") || text.contains("哪张卡") ||

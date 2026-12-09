@@ -37,29 +37,18 @@ struct LedgerSwitcherSheet: View {
     }
 
     var body: some View {
+        let monthlyTotals = computeMonthlyTotals()
         NavigationStack {
             ScrollView {
                 VStack(spacing: 12) {
                     ForEach(ledgers) { ledger in
-                        let matchingEntries = monthEntries.filter { entry in
-                            if let entryLedger = entry.ledger {
-                                return entryLedger.id == ledger.id || (ledger.isDefault && entryLedger.isDefault)
-                            } else {
-                                return ledger.isDefault
-                            }
-                        }
-                        let expense = matchingEntries
-                            .filter { $0.kind == .expense }
-                            .reduce(0) { $0 + $1.amountMinor }
-                        let income = matchingEntries
-                            .filter { $0.kind == .income }
-                            .reduce(0) { $0 + $1.amountMinor }
+                        let totals = monthlyTotals[ledger.id] ?? (expense: 0, income: 0)
 
                         LedgerSwitcherCard(
                             ledger: ledger,
                             isActive: ledger.id == (ledgerManager.activeLedgerID ?? ledgers.first?.id),
-                            expenseMinor: expense,
-                            incomeMinor: income,
+                            expenseMinor: totals.expense,
+                            incomeMinor: totals.income,
                             onSelect: {
                                 HapticFeedback.tap()
                                 ledgerManager.switchTo(ledger: ledger)
@@ -133,6 +122,40 @@ struct LedgerSwitcherSheet: View {
         }
         .presentationDetents([.medium, .large], selection: $selectedDetent)
         .presentationDragIndicator(.visible)
+    }
+
+    private func computeMonthlyTotals() -> [UUID: (expense: Int64, income: Int64)] {
+        let defaultLedgerIDs = ledgers.filter(\.isDefault).map(\.id)
+        var totals: [UUID: (expense: Int64, income: Int64)] = [:]
+        totals.reserveCapacity(ledgers.count)
+
+        for entry in monthEntries {
+            guard entry.kind == .expense || entry.kind == .income else { continue }
+            let targetIDs: [UUID]
+            if let entryLedger = entry.ledger {
+                if entryLedger.isDefault {
+                    if defaultLedgerIDs.contains(entryLedger.id) {
+                        targetIDs = defaultLedgerIDs
+                    } else {
+                        targetIDs = defaultLedgerIDs + [entryLedger.id]
+                    }
+                } else {
+                    targetIDs = [entryLedger.id]
+                }
+            } else {
+                targetIDs = defaultLedgerIDs
+            }
+            for id in targetIDs {
+                var bucket = totals[id] ?? (expense: 0, income: 0)
+                if entry.kind == .expense {
+                    bucket.expense += entry.amountMinor
+                } else {
+                    bucket.income += entry.amountMinor
+                }
+                totals[id] = bucket
+            }
+        }
+        return totals
     }
 }
 
@@ -235,6 +258,7 @@ struct LedgerEditorSheet: View {
     @State private var sourceMode: LedgerSourceMode = .standard
     @State private var selectedSourceLedgerID: UUID? = nil
     @State private var cloneScope: LedgerCloneScope = .structureOnly
+    @State private var sourceEntryCounts: [UUID: Int] = [:]
     @State private var errorMessage: String? = nil
 
     private let templates = [
@@ -312,7 +336,7 @@ struct LedgerEditorSheet: View {
                                     set: { selectedSourceLedgerID = $0 }
                                 )) {
                                     ForEach(availableLedgers) { item in
-                                        Text("\(item.name)（\(item.entries.count)笔流水）")
+                                        Text("\(item.name)（\(sourceEntryCounts[item.id] ?? 0)笔流水）")
                                             .tag(Optional(item.id))
                                     }
                                 }
@@ -385,9 +409,26 @@ struct LedgerEditorSheet: View {
                     if selectedSourceLedgerID == nil {
                         selectedSourceLedgerID = ledgerManager.activeLedgerID ?? availableLedgers.first?.id
                     }
+                    refreshSourceEntryCounts()
+                }
+            }
+            .onChange(of: availableLedgers.count) { _, _ in
+                if ledger == nil {
+                    refreshSourceEntryCounts()
                 }
             }
         }
+    }
+
+    private func refreshSourceEntryCounts() {
+        var counts: [UUID: Int] = [:]
+        counts.reserveCapacity(availableLedgers.count)
+        for item in availableLedgers {
+            let ledgerID = item.id
+            let descriptor = FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.ledger?.id == ledgerID })
+            counts[ledgerID] = (try? modelContext.fetchCount(descriptor)) ?? 0
+        }
+        sourceEntryCounts = counts
     }
 
     private func save() {
@@ -446,8 +487,14 @@ struct LedgerManagementView: View {
     @State private var ledgerToDelete: Ledger? = nil
     @State private var showsDeleteConfirmation = false
     @State private var alertMessage: String? = nil
+    @State private var countCache = LedgerVisibleCountCache()
 
     var body: some View {
+        let entryCounts = countCache.counts(
+            for: allEntries,
+            ledgers: activeLedgers + archivedLedgers,
+            in: modelContext
+        )
         List {
             Section {
                 ForEach(activeLedgers) { ledger in
@@ -469,7 +516,7 @@ struct LedgerManagementView: View {
                                         .clipShape(Capsule())
                                 }
                             }
-                            Text("币种: \(ledger.currencyCode) · 流水 \(visibleEntryCount(for: ledger)) 笔")
+                            Text("币种: \(ledger.currencyCode) · 流水 \(entryCounts[ledger.id] ?? 0) 笔")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -520,7 +567,7 @@ struct LedgerManagementView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(ledger.name)
                                     .foregroundStyle(.secondary)
-                                Text("流水 \(visibleEntryCount(for: ledger)) 笔")
+                                Text("流水 \(entryCounts[ledger.id] ?? 0) 笔")
                                     .font(.caption)
                                     .foregroundStyle(.tertiary)
                             }
@@ -583,7 +630,7 @@ struct LedgerManagementView: View {
             }
             Button("取消", role: .cancel) {}
         } message: { ledger in
-            Text("删除【\(ledger.name)】将连带删除其关联的 \(visibleEntryCount(for: ledger)) 笔流水与分类；存在跨账本转账时系统会拒绝删除。")
+            Text("删除【\(ledger.name)】将连带删除其关联的 \(entryCounts[ledger.id] ?? 0) 笔流水与分类；存在跨账本转账时系统会拒绝删除。")
         }
         .alert("提示", isPresented: Binding(
             get: { alertMessage != nil },
@@ -605,9 +652,58 @@ struct LedgerManagementView: View {
         try? modelContext.save()
     }
 
-    private func visibleEntryCount(for ledger: Ledger) -> Int {
-        allEntries.filter {
+    static func visibleEntryCount(for ledger: Ledger, in entries: [LedgerEntry]) -> Int {
+        let trace = PerformanceTrace.begin("LedgerManagementCount")
+        defer { trace.end() }
+        return entries.filter {
             LedgerScope.contains($0, ledgerID: ledger.id, includesLegacyEntries: ledger.isDefault)
         }.count
+    }
+}
+
+@MainActor
+private final class LedgerVisibleCountCache {
+    private struct EntrySignature: Equatable {
+        let id: UUID
+        let updatedAt: Date
+    }
+
+    private var lastEntrySignatures: [EntrySignature] = []
+    private var lastLedgerIDs: [UUID] = []
+    private var cachedCounts: [UUID: Int] = [:]
+    private var isBuilt = false
+
+    func counts(for entries: [LedgerEntry], ledgers: [Ledger], in context: ModelContext) -> [UUID: Int] {
+        let ledgerIDs = ledgers.map(\.id)
+        if isBuilt && ledgerIDs == lastLedgerIDs && entriesMatch(entries) {
+            return cachedCounts
+        }
+        let trace = PerformanceTrace.begin("LedgerManagementCount")
+        defer { trace.end() }
+
+        let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
+        let accountLedgerByID = Dictionary(uniqueKeysWithValues: accounts.compactMap { account in
+            account.ledger.map { (account.id, $0.id) }
+        })
+        let result = LedgerScope.visibleEntryCounts(
+            entries: entries,
+            ledgers: ledgers,
+            accountLedgerByID: accountLedgerByID
+        )
+        lastEntrySignatures = entries.map { EntrySignature(id: $0.id, updatedAt: $0.updatedAt) }
+        lastLedgerIDs = ledgerIDs
+        cachedCounts = result
+        isBuilt = true
+        return result
+    }
+
+    private func entriesMatch(_ entries: [LedgerEntry]) -> Bool {
+        guard entries.count == lastEntrySignatures.count else { return false }
+        for (entry, sig) in zip(entries, lastEntrySignatures) {
+            if entry.id != sig.id || entry.updatedAt != sig.updatedAt {
+                return false
+            }
+        }
+        return true
     }
 }

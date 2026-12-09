@@ -101,18 +101,16 @@ enum AccountGroupStore {
     }
 
     static func set(_ rawValue: String?, for accountID: UUID, defaults: UserDefaults = .standard) {
-        if defaults === UserDefaults.standard {
-            cacheLock.lock()
-            var values = cachedStandardValues
+        let key = accountID.uuidString
+        cacheLock.withLock {
+            let isStandard = defaults === UserDefaults.standard
+            var values = (isStandard ? cachedStandardValues : nil)
                 ?? (defaults.dictionary(forKey: defaultsKey) as? [String: String])
                 ?? [:]
-            values[accountID.uuidString] = rawValue
-            cachedStandardValues = values
-            defaults.set(values, forKey: defaultsKey)
-            cacheLock.unlock()
-        } else {
-            var values = (defaults.dictionary(forKey: defaultsKey) as? [String: String]) ?? [:]
-            values[accountID.uuidString] = rawValue
+            if isStandard && cachedStandardValues == nil { cachedStandardValues = values }
+            guard values[key] != rawValue else { return }
+            values[key] = rawValue
+            if isStandard { cachedStandardValues = values }
             defaults.set(values, forKey: defaultsKey)
         }
     }
@@ -242,7 +240,6 @@ struct BankOption: Identifiable, Hashable {
     let id: String
     let name: String
     let pinyin: String
-    let firstLetter: String
     let colorHex: String
     let brandAssetName: String?
 
@@ -250,6 +247,11 @@ struct BankOption: Identifiable, Hashable {
         self.id = id
         self.name = name
         self.pinyin = pinyin
+        self.colorHex = colorHex
+        self.brandAssetName = brandAssetName ?? "bank-\(id)"
+    }
+
+    var firstLetter: String {
         let source = pinyin.isEmpty ? name : pinyin
         let latin = source.applyingTransform(.toLatin, reverse: false) ?? source
         let initial = latin
@@ -257,9 +259,7 @@ struct BankOption: Identifiable, Hashable {
             .split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "(" })
             .first
             .flatMap { $0.first }
-        self.firstLetter = initial.map { String($0).uppercased() } ?? "#"
-        self.colorHex = colorHex
-        self.brandAssetName = brandAssetName ?? "bank-\(id)"
+        return initial.map { String($0).uppercased() } ?? "#"
     }
 
     // Both debit-card and credit-card flows use the same complete bank catalog.
@@ -689,8 +689,8 @@ struct BankOption: Identifiable, Hashable {
         Array(allBanks.prefix(11))
     }
 
-    static var groupedByLetter: [(letter: String, banks: [BankOption])] {
+    static let groupedByLetter: [(letter: String, banks: [BankOption])] = {
         let groups = Dictionary(grouping: Array(allBanks.dropFirst(common.count))) { $0.firstLetter }
         return groups.map { (letter: $0.key, banks: $0.value) }.sorted { $0.letter < $1.letter }
-    }
+    }()
 }

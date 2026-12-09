@@ -211,7 +211,7 @@ struct AILedgerToolExecutor {
             occurredAt: occurredAt,
             sourceAccount: account,
             destinationAccount: destination,
-            ledger: account.ledger ?? ActiveLedgerManager.shared.activeLedger(in: context)
+            ledger: account.ledger ?? ActiveLedgerManager.shared.resolveActiveLedger(in: context)
         )
         let entry = try TransactionWriter.save(draft: draft, in: context)
         return AIToolExecutionResult(
@@ -297,32 +297,64 @@ struct AILedgerToolExecutor {
     // MARK: - query
 
     private func queryTransactions(arguments: [String: Any]) throws -> AIToolExecutionResult {
-        let descriptor = FetchDescriptor<LedgerEntry>(
-            sortBy: [SortDescriptor(\.occurredAt, order: .reverse)]
-        )
-        let entries = try context.fetch(descriptor)
-        let from = parseDate(arguments["date_from"])
-        let to = parseDate(arguments["date_to"])
+        let trace = PerformanceTrace.begin("AIQueryTransactions")
+        defer { trace.end() }
+        let lowerBound = parseDate(arguments["date_from"])
+        let upperBound = parseDate(arguments["date_to"])
+        let lower = lowerBound ?? .distantPast
+        let upper = upperBound ?? .distantFuture
+        let hasLower = lowerBound != nil
+        let hasUpper = upperBound != nil
         let category = (arguments["category_name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let account = (arguments["account_name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let keyword = (arguments["keyword"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let limit = (arguments["limit"] as? Int) ?? 20
-        let activeLedger = ActiveLedgerManager.shared.activeLedger(in: context)
+        let ledger = ActiveLedgerManager.shared.resolveActiveLedger(in: context)
+        let ledgerID = ledger.id
+        let includesLegacy = ledger.isDefault
+        let transfer = EntryKind.transfer.rawValue
+        let draft = EntryStatus.draft.rawValue
+        let voided = EntryStatus.voided.rawValue
 
-        let filtered = entries.filter { entry in
-            guard entry.status == .confirmed else { return false }
-            guard LedgerScope.contains(entry, ledgerID: activeLedger.id, includesLegacyEntries: activeLedger.isDefault) else {
-                return false
+        let outsideLedger = FetchDescriptor<LedgerEntry>(predicate: #Predicate {
+            $0.kindRaw == transfer && $0.statusRaw != draft && $0.statusRaw != voided
+                && (!hasLower || $0.occurredAt >= lower) && (!hasUpper || $0.occurredAt <= upper)
+                && ($0.ledger?.id != ledgerID || $0.ledger == nil) && (!includesLegacy || $0.ledger != nil)
+        })
+        let accounts = try context.fetch(FetchDescriptor<Account>())
+        let accountLedgerByID = Dictionary(uniqueKeysWithValues: accounts.compactMap { account in
+            account.ledger.map { (account.id, $0.id) }
+        })
+        let transferIDs = try context.fetch(outsideLedger).compactMap { entry in
+            LedgerScope.contains(entry, ledgerID: ledgerID, accountLedgerByID: accountLedgerByID) ? entry.id : nil
+        }
+        let hasTransfers = !transferIDs.isEmpty
+        var descriptor = FetchDescriptor<LedgerEntry>(
+            predicate: #Predicate {
+                $0.statusRaw != draft && $0.statusRaw != voided
+                    && (!hasLower || $0.occurredAt >= lower) && (!hasUpper || $0.occurredAt <= upper)
+                    && ($0.ledger?.id == ledgerID || (includesLegacy && $0.ledger == nil)
+                        || (hasTransfers && transferIDs.contains($0.id)))
+            },
+            sortBy: [SortDescriptor(\.occurredAt, order: .reverse)]
+        )
+        let filtered: [LedgerEntry]
+        let totalMatched: Int
+        if category == nil && keyword == nil && account == nil && !context.hasChanges {
+            totalMatched = try context.fetchCount(descriptor)
+            descriptor.fetchLimit = limit
+            filtered = limit == 0 ? [] : try context.fetch(descriptor)
+        } else {
+            if account != nil { descriptor.relationshipKeyPathsForPrefetching = [\.postings] }
+            filtered = try context.fetch(descriptor).filter { entry in
+                if let category, !entry.categoryName.localizedCaseInsensitiveContains(category) { return false }
+                if let keyword, !entry.note.localizedCaseInsensitiveContains(keyword) { return false }
+                if let account {
+                    return entry.postings.contains { $0.account?.name.localizedCaseInsensitiveContains(account) == true }
+                }
+                return true
             }
-            if let from, entry.occurredAt < from { return false }
-            if let to, entry.occurredAt > to { return false }
-            if let category, !entry.categoryName.localizedCaseInsensitiveContains(category) { return false }
-            if let keyword, !entry.note.localizedCaseInsensitiveContains(keyword) { return false }
-            if let account {
-                let names = entry.postings.compactMap { $0.account?.name }
-                guard names.contains(where: { $0.localizedCaseInsensitiveContains(account) }) else { return false }
-            }
-            return true
+            totalMatched = filtered.count
         }
 
         let summaries: [[String: Any]] = filtered.prefix(limit).map { entry in
@@ -338,7 +370,7 @@ struct AILedgerToolExecutor {
         }
         let payload: [String: Any] = [
             "ok": true,
-            "total_matched": filtered.count,
+            "total_matched": totalMatched,
             "returned": summaries.count,
             "transactions": summaries
         ]
@@ -353,7 +385,7 @@ struct AILedgerToolExecutor {
 
     private func listAccounts() -> AIToolExecutionResult {
         let accounts = (try? context.fetch(FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
-        let ledgerID = ActiveLedgerManager.shared.activeLedger(in: context).id
+        let ledgerID = ActiveLedgerManager.shared.resolveActiveLedger(in: context).id
         let selectable = accounts.filter { !$0.isArchived && $0.isSelectable && $0.ledger?.id == ledgerID }
         let items: [[String: Any]] = selectable.map { account in
             [
@@ -379,17 +411,12 @@ struct AILedgerToolExecutor {
         let categories = try context.fetch(
             FetchDescriptor<LedgerCategory>(sortBy: [SortDescriptor(\.sortOrder)])
         )
-        let ledgerID = ActiveLedgerManager.shared.activeLedger(in: context).id
+        let ledgerID = ActiveLedgerManager.shared.resolveActiveLedger(in: context).id
+        let parentNames = Self.categoryNamesBySourceID(categories)
         let names = categories
             .filter { $0.kind == kind && !$0.isArchived && $0.ledger?.id == ledgerID }
             .sorted { $0.sortOrder < $1.sortOrder }
-            .map { category in
-                if let parentID = category.parentSourceIdentifier,
-                   let parent = categories.first(where: { $0.sourceIdentifier == parentID }) {
-                    return "\(parent.name)/\(category.name)"
-                }
-                return category.name
-            }
+            .map { Self.categoryPath(for: $0, parentNames: parentNames) }
         return AIToolExecutionResult(
             payloadJSON: Self.encodeJSON(["ok": true, "categories": names]),
             snapshot: nil,
@@ -415,28 +442,42 @@ struct AILedgerToolExecutor {
     // MARK: - System Prompt
 
     func systemPrompt(defaultAccountID: UUID? = nil) -> String {
-        let allAccounts = (try? context.fetch(FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
-        let ledgerID = ActiveLedgerManager.shared.activeLedger(in: context).id
-        let selectableAccounts = allAccounts.filter {
-            !$0.isArchived && $0.isSelectable && $0.ledger?.id == ledgerID
-        }
+        let trace = PerformanceTrace.begin("AISystemPrompt")
+        defer { trace.end() }
+        let ledgerID = ActiveLedgerManager.shared.resolveActiveLedger(in: context).id
+        let accountDescriptor = FetchDescriptor<Account>(
+            predicate: #Predicate { !$0.isArchived && $0.isSelectable && $0.ledger?.id == ledgerID },
+            sortBy: [SortDescriptor(\.sortOrder)]
+        )
+        let selectableAccounts = (try? context.fetch(accountDescriptor)) ?? []
         let accounts = AIOptionExtractor.rankAccountsByUsage(accounts: selectableAccounts, context: context)
         let accountList = accounts.map { "- \($0.name)（\($0.typeName)）" }.joined(separator: "\n")
 
-        let categories = (try? context.fetch(
-            FetchDescriptor<LedgerCategory>(sortBy: [SortDescriptor(\.sortOrder)])
-        )) ?? []
-        let categoryPaths: (EntryKind) -> String = { kind in
-            categories
-                .filter { $0.kind == kind && !$0.isArchived && $0.ledger?.id == ledgerID }
-                .sorted { $0.sortOrder < $1.sortOrder }
-                .map { category in
-                    if let parentID = category.parentSourceIdentifier,
-                       let parent = categories.first(where: { $0.sourceIdentifier == parentID }) {
-                        return "- \(parent.name)/\(category.name)"
-                    }
-                    return "- \(category.name)"
+        let categoryDescriptor = FetchDescriptor<LedgerCategory>(
+            predicate: #Predicate { $0.ledger?.id == ledgerID },
+            sortBy: [SortDescriptor(\.sortOrder)]
+        )
+        let ledgerCategories = (try? context.fetch(categoryDescriptor)) ?? []
+        let activeCategories = ledgerCategories.filter { !$0.isArchived }
+        var parentNames = Self.categoryNamesBySourceID(ledgerCategories)
+        let missingParentIDs = Set(activeCategories.compactMap(\.parentSourceIdentifier)).subtracting(parentNames.keys)
+        if !missingParentIDs.isEmpty {
+            let missingIDList: [String?] = missingParentIDs.map(Optional.some)
+            let parentDescriptor = FetchDescriptor<LedgerCategory>(
+                predicate: #Predicate { missingIDList.contains($0.sourceIdentifier) },
+                sortBy: [SortDescriptor(\.sortOrder)]
+            )
+            let extraParents = (try? context.fetch(parentDescriptor)) ?? []
+            for parent in extraParents {
+                if let id = parent.sourceIdentifier, parentNames[id] == nil {
+                    parentNames[id] = parent.name
                 }
+            }
+        }
+        let categoryPaths: (EntryKind) -> String = { kind in
+            activeCategories
+                .filter { $0.kind == kind }
+                .map { "- " + Self.categoryPath(for: $0, parentNames: parentNames) }
                 .joined(separator: "、")
         }
         let accountContext: String
@@ -482,7 +523,7 @@ struct AILedgerToolExecutor {
     ) throws -> Account {
         guard let raw, !raw.isEmpty else { throw AIToolError("请告诉我使用哪个\(role)") }
         let accounts = try context.fetch(FetchDescriptor<Account>())
-        let targetLedgerID = ledgerID ?? ActiveLedgerManager.shared.activeLedger(in: context).id
+        let targetLedgerID = ledgerID ?? ActiveLedgerManager.shared.resolveActiveLedger(in: context).id
         let selectable = accounts.filter {
             !$0.isArchived
                 && $0.isSelectable
@@ -503,13 +544,14 @@ struct AILedgerToolExecutor {
     private func matchCategory(named raw: String?, kind: EntryKind, ledgerID: UUID? = nil) -> LedgerCategory? {
         guard let raw, !raw.isEmpty else { return nil }
         let categories = (try? context.fetch(FetchDescriptor<LedgerCategory>())) ?? []
-        let targetLedgerID = ledgerID ?? ActiveLedgerManager.shared.activeLedger(in: context).id
+        let targetLedgerID = ledgerID ?? ActiveLedgerManager.shared.resolveActiveLedger(in: context).id
         let pool = categories.filter {
             $0.kind == kind && !$0.isArchived && $0.ledger?.id == targetLedgerID
         }
         let normalized = Self.normalize(raw)
+        let parentNames = Self.categoryNamesBySourceID(pool)
         if let exactPath = pool.first(where: { category in
-            Self.normalize(categoryPath(for: category, categories: pool)) == normalized
+            Self.normalize(Self.categoryPath(for: category, parentNames: parentNames)) == normalized
         }) {
             return exactPath
         }
@@ -521,12 +563,15 @@ struct AILedgerToolExecutor {
         })
     }
 
-    private func categoryPath(for category: LedgerCategory, categories: [LedgerCategory]) -> String {
-        guard let parentID = category.parentSourceIdentifier,
-              let parent = categories.first(where: { $0.sourceIdentifier == parentID }) else {
-            return category.name
+    private static func categoryNamesBySourceID(_ categories: [LedgerCategory]) -> [String: String] {
+        categories.reduce(into: [:]) { result, category in
+            if let id = category.sourceIdentifier, result[id] == nil { result[id] = category.name }
         }
-        return "\(parent.name)/\(category.name)"
+    }
+
+    private static func categoryPath(for category: LedgerCategory, parentNames: [String: String]) -> String {
+        guard let id = category.parentSourceIdentifier, let parent = parentNames[id] else { return category.name }
+        return "\(parent)/\(category.name)"
     }
 
     private func matchEntry(idText: String?) throws -> LedgerEntry {
@@ -539,7 +584,7 @@ struct AILedgerToolExecutor {
         guard let entry = try context.fetch(descriptor).first else {
             throw AIToolError("找不到对应的流水")
         }
-        let activeLedger = ActiveLedgerManager.shared.activeLedger(in: context)
+        let activeLedger = ActiveLedgerManager.shared.resolveActiveLedger(in: context)
         guard LedgerScope.contains(entry, ledgerID: activeLedger.id, includesLegacyEntries: activeLedger.isDefault) else {
             throw AIToolError("当前账本中找不到对应的流水")
         }

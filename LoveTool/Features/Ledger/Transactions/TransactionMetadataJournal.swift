@@ -11,6 +11,7 @@ enum TransactionMetadataJournal {
         let expectedUpdatedAt: Date?
         let metadata: TransactionMetadata?
         let copiedImagePaths: [String]
+        var stagedImagePaths: [String]?
         var committed = false
     }
 
@@ -18,10 +19,14 @@ enum TransactionMetadataJournal {
     private static var committedCache: [UUID: Record] = [:]
     private static let logger = Logger(subsystem: "com.yusir.lovetool", category: "MetadataJournal")
 
+    static func synchronized<Result>(_ operation: () throws -> Result) rethrows -> Result {
+        try lock.withLock(operation)
+    }
+
     static func prepare(entryID: UUID, expectedUpdatedAt: Date?, metadata: TransactionMetadata?) throws -> Record {
         lock.lock()
         defer { lock.unlock() }
-        guard !FileManager.default.fileExists(atPath: try fileURL(entryID).path) else {
+        guard !FileManager.default.fileExists(atPath: fileURL(entryID).path) else {
             throw JournalError.pendingWrite
         }
         var normalized = metadata
@@ -34,7 +39,7 @@ enum TransactionMetadataJournal {
                     return persisted
                 }
             }
-            let record = Record(entryID: entryID, expectedUpdatedAt: expectedUpdatedAt, metadata: normalized, copiedImagePaths: copies)
+            let record = Record(entryID: entryID, expectedUpdatedAt: expectedUpdatedAt, metadata: normalized, copiedImagePaths: copies, stagedImagePaths: metadata?.imagePaths.filter { $0.hasPrefix("Temporary/") })
             try write(record)
             return record
         } catch {
@@ -74,13 +79,14 @@ enum TransactionMetadataJournal {
         var record = intent
         record.committed = true
         committedCache[record.entryID] = record
+        record.stagedImagePaths?.forEach(TransactionMetadataStore.removeImage)
         // The original intent is already durable. Failure here still recovers from
         // the database commit marker on the next launch.
         do {
             try write(record)
             try materialize(record)
         } catch {
-            TransactionMetadataStore.updateRefundIndex(previous: TransactionMetadataStore.loadStored(for: record.entryID), current: record.metadata)
+            TransactionMetadataStore.updateRefundIndex(entryID: record.entryID, previous: TransactionMetadataStore.loadStored(for: record.entryID), current: record.metadata)
             logger.error("Metadata write retained for recovery: \(error.localizedDescription, privacy: .public)")
         }
     }
@@ -124,6 +130,7 @@ enum TransactionMetadataJournal {
         } else {
             try TransactionMetadataStore.delete(for: record.entryID)
         }
+        record.stagedImagePaths?.forEach(TransactionMetadataStore.removeImage)
         try FileManager.default.removeItem(at: fileURL(record.entryID))
         committedCache.removeValue(forKey: record.entryID)
     }
@@ -132,30 +139,30 @@ enum TransactionMetadataJournal {
         lock.lock()
         defer { lock.unlock() }
         // Remove intent first; an interrupted cleanup can only leave unused images.
-        let url = try fileURL(record.entryID)
+        let url = fileURL(record.entryID)
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
         committedCache.removeValue(forKey: record.entryID)
+        TransactionMetadataStore.invalidateStoredRecord(record.entryID)
         record.copiedImagePaths.forEach(TransactionMetadataStore.removeImage)
     }
 
-    private static func directory() throws -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("LedgerMetadata/WriteIntents", isDirectory: true)
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        return base
-    }
-    private static func fileURL(_ id: UUID) throws -> URL { try directory().appendingPathComponent("\(id.uuidString).json") }
+    private static let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("LedgerMetadata/WriteIntents", isDirectory: true)
+
+    private static func fileURL(_ id: UUID) -> URL { directory.appendingPathComponent("\(id.uuidString).json") }
     private static func read(_ id: UUID) throws -> Record? {
-        let url = try fileURL(id)
+        let url = fileURL(id)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         return try JSONDecoder().decode(Record.self, from: Data(contentsOf: url))
     }
     private static func allRecords() throws -> [Record] {
-        try FileManager.default.contentsOfDirectory(at: directory(), includingPropertiesForKeys: nil)
+        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "json" }
             .map { try JSONDecoder().decode(Record.self, from: Data(contentsOf: $0)) }
     }
     private static func write(_ record: Record) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try JSONEncoder().encode(record).write(to: fileURL(record.entryID), options: .atomic)
     }
     enum JournalError: LocalizedError {

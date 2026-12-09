@@ -45,6 +45,17 @@ struct ReceiptAmountCandidate: Codable, Sendable, Equatable {
 final class ReceiptParser: Sendable {
     static let shared = ReceiptParser()
 
+    private static let amountPattern = try! NSRegularExpression(pattern: "[¥￥\\-\\+]?\\s*([0-9]{1,6}(?:\\.[0-9]{1,2})?)")
+    private static let paymentLabelPattern = try? NSRegularExpression(
+        pattern: "(?:支付方式|付款方式|扣款方式|扣款渠道|支付渠道|付款账户|扣款账户|付款卡号)[：:\\s]*(.*)",
+        options: .caseInsensitive
+    )
+
+    private static let merchantLabelPattern = try? NSRegularExpression(
+        pattern: "(?:商户全称|商户名称|收款方|收款人|收款商户|商品说明|商品名称|消费商户)[：:\\s]*(.*)",
+        options: .caseInsensitive
+    )
+
     func parse(image: UIImage) async throws -> ParsedReceipt {
         guard let cgImage = image.cgImage else {
             throw ReceiptParserError.invalidImage
@@ -115,7 +126,6 @@ final class ReceiptParser: Sendable {
     // MARK: - Amount Extraction
 
     private func extractAmounts(from lines: [ParsedReceiptLine]) -> [ReceiptAmountCandidate] {
-        let pattern = try! NSRegularExpression(pattern: "[¥￥\\-\\+]?\\s*([0-9]{1,6}(?:\\.[0-9]{1,2})?)")
         let paidWords = ["实付", "付款金额", "支付金额", "扣款金额", "实际支付", "合计支付"]
         let transactionWords = ["交易金额", "消费金额", "订单金额", "付款成功", "支付成功"]
         let successLines = lines.filter { $0.text.contains("支付成功") || $0.text.contains("付款成功") || $0.text.contains("交易成功") }
@@ -125,7 +135,7 @@ final class ReceiptParser: Sendable {
         for (index, line) in lines.enumerated() {
             let text = line.text
             let nsText = text as NSString
-            let matches = pattern.matches(in: text, range: NSRange(location: 0, length: nsText.length))
+            let matches = Self.amountPattern.matches(in: text, range: NSRange(location: 0, length: nsText.length))
             for match in matches {
                 let raw = nsText.substring(with: match.range(at: 1))
                 guard let minor = MoneyValue.minorUnits(from: raw), minor > 0, minor < 100_000_000 else { continue }
@@ -163,17 +173,12 @@ final class ReceiptParser: Sendable {
     // MARK: - Payment Method Extraction
 
     private func extractPaymentMethod(from lines: [ParsedReceiptLine]) -> String? {
-        let labelRegex = try? NSRegularExpression(
-            pattern: "(?:支付方式|付款方式|扣款方式|扣款渠道|支付渠道|付款账户|扣款账户|付款卡号)[：:\\s]*(.*)",
-            options: .caseInsensitive
-        )
-
         for (index, line) in lines.enumerated() {
             let text = line.text
             let nsText = text as NSString
             let fullRange = NSRange(location: 0, length: nsText.length)
 
-            if let match = labelRegex?.firstMatch(in: text, options: [], range: fullRange) {
+            if let match = Self.paymentLabelPattern?.firstMatch(in: text, options: [], range: fullRange) {
                 if match.numberOfRanges > 1 {
                     let extracted = nsText.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
                     if !extracted.isEmpty {
@@ -212,17 +217,12 @@ final class ReceiptParser: Sendable {
     // MARK: - Merchant Extraction
 
     private func extractMerchant(from lines: [ParsedReceiptLine]) -> String? {
-        let labelRegex = try? NSRegularExpression(
-            pattern: "(?:商户全称|商户名称|收款方|收款人|收款商户|商品说明|商品名称|消费商户)[：:\\s]*(.*)",
-            options: .caseInsensitive
-        )
-
         for (index, line) in lines.enumerated() {
             let text = line.text
             let nsText = text as NSString
             let fullRange = NSRange(location: 0, length: nsText.length)
 
-            if let match = labelRegex?.firstMatch(in: text, options: [], range: fullRange) {
+            if let match = Self.merchantLabelPattern?.firstMatch(in: text, options: [], range: fullRange) {
                 if match.numberOfRanges > 1 {
                     let extracted = nsText.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
                     if !extracted.isEmpty {

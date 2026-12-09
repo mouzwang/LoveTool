@@ -139,15 +139,26 @@ erDiagram
   - 第二行标题栏（Height 38pt）：左侧大标题动态联动当前活跃账本名称（`ledger_title`，如“日常账本”、“家庭账本”，28pt Bold），右侧为个人设置头像（`ledger_avatar_button`，32×32pt）；
   - 顶部各元素在 X、Y 坐标轴与资产页保持 100% 像素级对齐，Tab 切换零跳动。
 * **月度总览卡片与数据隔离**：展示选中月份的总支出、总收入与结余；普通流水只归属主账本，跨账本转账由 `LedgerScope` 根据两端 Posting 账户归属在两个账本中可见，但仍只保存一条 `LedgerEntry`。支持月份前后快捷切换与日历视图。`ActiveLedgerManager` 采用内存引用缓存，杜绝重复 Fetch 数据库。
-* **按日流水预计算与高性能分组**：流水在 `TransactionRows` 初始化时一次性完成 `TransactionDayGroup` 预计算与日汇总格式化，滚动时 0 额外 CPU 排序开销。
+* **按日流水预计算与高性能分组**：流水在 `TransactionRows` 初始化时一次性完成 `TransactionDayGroup` 预计算与日汇总格式化，并复用 `LedgerMonthProjection.summary` 避免重复月度汇总；滚动时 0 额外 CPU 排序开销，仅对每日末行应用底部圆角裁剪，行内无障碍标签复用已格式化金额文本。
+* **Tab 懒挂载与视图隔离 (`LedgerToolView.swift`)**：账本/资产/统计三个 Tab 采用 `mountedTabs` 首次选中再挂载，首次挂载后常驻保留滚动与导航栈状态；`RootTabContent` 与 `BottomTabButton` 遵循 `Equatable` 隔离无关状态刷新。`LedgerMonthContent` 的 SwiftData `@Query` 配置 `relationshipKeyPathsForPrefetching = [\.postings]`；点击总支出卡片跳转的 `TransactionListView` 延迟构造，并在列表页使用 `navigationDestination(item:)` 替代每行预创建 `TransactionDetailView`。
+* **多账本切换与管理优化 (`LedgerManagementViews.swift`)**：`LedgerSwitcherSheet` 月度收支汇总采用单次分组遍历；新建账本复制源流水数使用 `fetchCount` 不加载实体数组；`LedgerManagementView` 通过 `LedgerVisibleCountCache` 复用 `LedgerScope.visibleEntryCounts(...)` 在 `allEntries` 变化时单次遍历算出全部账本计数。
 * **交互、手势与弹窗提升**：
   - 流水项支持左滑快捷操作（复制、退款、删除）。
   - 点击流水项展开全功能详情与编辑页。
   - 模态修饰符（Sheet / ConfirmationDialog / Alert）统一提升至外层容器集中管理，行组件纯轻量化。
   - 滚动列表与全局状态解耦，右下角悬浮按钮常驻展示，保障 120Hz 极限流畅滑动。
-* **当月即时搜索**：首页右上方放大镜入口，展开后对当前所选月份进行快速本地模糊搜索（分类/备注/账户/金额）。
+* **当月即时搜索**：首页右上方放大镜入口（不做输入防抖）。当前月份和账本筛选交给首页查询，`LedgerMonthSearchCache` 缓存当月每笔流水的搜索文本与金额字符串，键覆盖流水 ID 顺序、`updatedAt` 及关联账户名，账户改名或流水编辑后立即失效重建，严格保持与 `LedgerMonthSearch` 一致的 `localizedCaseInsensitiveContains` / `Double` / `Int64` 匹配语义。
+
+#### 记账性能基线
+
+* `PerformanceTrace` 通过 Instruments Points of Interest 标记切换月份、切换 Tab、账户详情分组、管理页计数、月内搜索、交易保存、目录刷新、周期补跑和 AI 查询。UI 切换区间结束于对应 SwiftUI 回调，用于定位界面更新路径。
+* `TestSupport/LedgerPerformanceFixture.swift` 在独立临时 SwiftData 库生成 3 个账本、40 个多币种账户、57 个标准分类和二级分类、24 个月共 6,135 笔流水。选定月有 500 笔流水，另有一个累积超过 2,000 条分录的账户。金额与备注仅用合成样本，实体 UUID 每次测试重新生成。
+* `LedgerPerformanceBaselineTests` 调用界面和业务使用的同一实现。每项预热一次，再按单调时钟采样 20 次，输出 `[PERF_BASELINE]` 中位数和最近秩 p95（包含 13 项基线指标及 `CatalogRefreshAccountBalances`、`MonthSearchCached.hit` / `miss`、`AccountDetailUpdateSections500` 新增真实新路径指标）。分组、当月汇总、搜索和账本计数以已加载流水为输入。保存计入 SwiftData 落盘和元数据写入。目录及 AI 调用计入内部查询，AI 路径只执行本地逻辑。
+* 行为护栏覆盖元数据与日志重放、冷／热退款索引、按日分组与跨账本可见性、银行分组与图标优先级、月内文本与金额匹配、历史无归属流水及周期规则补跑。XCUITest 用独立模拟器合成数据抓取首页、资产、统计和交易编辑器的 PNG 附件。
+* 按日投影复用已降序的输入，乱序时稳定排序。同日与整月汇总在分组时累计。账本可见计数提供单次遍历及按需查询接口，跨账本转账按真实分录关系增计。分类符号和银行、账户类型图标查找复用进程内目录。
 
 ### 4.2 全局流水搜索 (`Features/Ledger/GlobalSearchView.swift`)
+* 并发搜索等待同一个索引构建任务。构建期间收到失效通知时，以新数据重建后再读取结果。索引完成且搜索框已有内容时会立即刷新当前查询。
 * **跨账本跨月份检索**：突破当前视图月份限制，全库检索历史所有流水。
 * **多维过滤**：支持「全部 / 支出 / 收入 / 转账 / 退款」类型胶囊筛选。
 * **搜索范围**：支持分类名、备注关键字、账户名、精确或模糊金额匹配。
@@ -175,10 +186,16 @@ erDiagram
   - **手续费**：转账时单独录入手续费，仅扣转出方账户。
   - **附件票据**：支持选择本地相册图片，自动转存 App 沙盒并生成缩略图。
   - **标签体系**：支持多标签绑定与搜索选择。
+* **附件、输入响应与保存链路优化**：
+  - 备注状态抽入独立 `@Observable` `TransactionNoteDraft`，金额展示行抽为独立 `TransactionAmountDisplayRow`，算式键盘动作键抽为独立 `TransactionKeyboardActionKey`，使敲字与按键输入仅局部刷新对应子视图，不重建编辑器头部、分类网格与快捷操作区；
+  - 分类网格顶部单次求值选中分类与账本 ID，子分类抽屉直接复用快照图标，分类设置页预构建父分类名与子分类计数字典，标签弹窗在 `onAppear` 缓存 `availableTags()`；
+  - 照片导入的 `stageImage` 解码重编码移入 `Task.detached`，`TransactionAttachmentImage` 采用 `NSCache` + ImageIO 下采样缩略图（`105pt × scale × 2`）；
+  - 保存成功后移除冗余的 `TransactionMetadataStore.load`，关闭编辑器后在下一轮主线程 runloop 调用 `catalog.refreshAccountBalances(affectedIDs:in:)`，彻底摘除保存热路径上的全量目录同步重载。
 * **写入层账本边界**：`TransactionWriter.save` 以来源账户账本作为流水主账本；支出、收入、调整不能携带其他账本账户，转账允许两端账户属于不同账本但要求币种一致。该校验位于统一写入层，覆盖 UI、AI、快捷记账等调用路径。
 
 * **账单与文件元数据一致性（2026-09-30）**：`TransactionWriter.save(metadata:)` 统一保存账单与标签、报销信息、附件、退款关联。`TransactionMetadataJournal` 在 `LedgerMetadata/WriteIntents/<entry UUID>.json` 原子写入意图并复制临时附件，然后才构建新流水、修改分录和余额；账单 `updatedAt` 是文件意图的数据库提交标记。数据库提交成功后补写 `Records` 并清理意图；进程中断后在容器建立后、业务引导与同步开始前重放。未提交意图只删除新复制附件，保留旧元数据；已提交意图即使遇到文件写入失败也保留，读取层和退款索引可读取已确认的待恢复内容，避免用户重试重复入账或超额退款。删除流水使用同一日志机制清理元数据及旧版集中 JSON 记录。本机制保证本机可恢复性，尚未扩展局域网元数据同步协议。
 * **数据库失败与广播边界**：数据库保存失败时回滚流水、分录及 ChangeEvent，并显式恢复 SwiftData 观察对象的金额与逆向关系；统一写入层在 `context.save()` 成功后才广播同步事件。单元测试注入磁盘失败，覆盖新建、编辑、删除、隐藏和下一次保存不会重新插入失效分录的边界。
+* **元数据与退款索引**：新建空元数据交易直接提交数据库，编辑清空元数据仍落空记录以覆盖导入回退。写前意图保留暂存附件路径，数据库提交后清理暂存。旧集中 JSON 及单笔记录的命中和缺失均可缓存，写入和撤销意图会同步更新或清除缓存。退款校验在索引就绪后执行，索引构建与元数据写入串行，退款关联变化按记录更新并通知。导入标签回退使用设备本地的 `LedgerMetadata/imported-tag-map.json`，标签选择列表来自设备本地 `tags.json`。
 * **启动数据库维护**：`PersistentStoreIntegrityRepair` 在 `ModelContainer` 创建前完成旧 SQLite 维护，不再与已打开的 SwiftData 容器同时写库。先检查所需表/列，较旧结构交给正常 Schema 迁移及托管上下文修复；符合结构的数据库先通过 SQLite Backup API 备份（包含已提交 WAL 页）到 `Application Support/IntegrityBackups/`，备份成功后才执行事务修复。备份长期保留，修复失败回滚且不写完成标记。Schema 仍为 V4；历史版本模型独立冻结是后续工作。
 
 ### 4.4 资产与多账户管理 (`Features/Accounts/`)
@@ -204,16 +221,18 @@ erDiagram
   - 修改账户时点击账户分类，统一复用 `AccountTypeSelectionSheet`，呈现与新增账户一致的高保真 Logo 图标与层级选择；
   - 选中新类型后自动更新账户分组 `group`、类别 `kind`、类型名 `typeName`、图标符号 `systemSymbol` 与主题色 `colorHex`，并为当前选中项提供对勾高亮，保存后实时同步资产大盘与流水详情。
 * **账户自定义排序 ([`AccountSortView.swift`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/Accounts/AccountSortView.swift))**：
-  - 支持组内上下拖拽修改单账户在资产页的展示次序（持久化至 `sortOrder`）。
+  - 支持组内上下拖拽修改单账户在资产页的展示次序（持久化至 `sortOrder`），每帧单次 `Dictionary(grouping:by: \.group)` 分组渲染。
   - 支持分组间的层级次序调整（持久化至 `UserDefaults`）。
 * **账户流水高性能渲染、分层虚拟化与数据记忆化 ([`AccountsView.swift`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/Accounts/AccountsView.swift))**：
+  - **资产卡片值传递同步与静态配色**：`AccountsView` 一次性汇总各账户余额并以值类型 `[Int64]` 传入 `AccountGroupSection`，保障后台 `ModelContext` 写库合并后分组余额与单行余额即时刷新；行视图字面量 `Color(hex:)` 提为静态常量；调整余额路径改用作用域 `Posting` 条件查询求和（已确认分录口径）。
   - **消除嵌套 LazyVStack 布局颠簸**：外层 `AccountPostingsSection` 使用 `LazyVStack(spacing: 16)` 负责月度卡片级别的动态视口虚拟化，卡片内部展开流水使用确定高度的 `VStack(spacing: 0)`，彻底根除内嵌 Lazy 容器在滑动时内部子视图出入视口导致卡片高度动态抖动引发的父级频繁重排；
+  - **分录关系预取、批量转账路由与全字段安全缓存**：`AccountPostingsSection` 的 500 条分录查询配置 `relationshipKeyPathsForPrefetching = [\Posting.entry]`；`AccountPostingsSectionBuilder` 批量拉取转账对手方分录与 `accountID → name` 字典（保留 `accountIdentifier == nil` 回退）；`itemCache` 以完整 `CacheSignature`（含 `entry.updatedAt`、`refundedMinor`、`balanceMinor`、`categoryName`、`note`、转账路线、`discountMinor`、`originalAmountMinor`、`amountMinor`、`currencyCode`）校验命中，每次构建同时清理已删除或不可见的 posting ID；`AccountDetailView` 的 `aiSession` 改为首次点击 AI 按钮时懒初始化。
   - **侧滑操作视图惰性实例化（剪枝 75% 视图节点）**：`SwipeRevealRow`（`AppTheme.swift`）在静止闭合态（`offset == 0 && !isDragging`）时渲染纯占位 `Color.clear`，仅在左滑开始或展开态时才挂载复制/退款/删除等按键节点，单行常驻视图树节点减少 75% 以上；
-  - **内存级 Item 记忆化缓存（Item Memoization）与高效静态日期格式化**：`AccountPostingsSection` 维护 `itemCache: [UUID: AccountPostingItem]`，向下滚动加载更早历史时，已加载流水项直接 O(1) 内存复用，杜绝了 SwiftData 关系（`posting.entry`、`postings`、`account`）以及 `TransactionMetadataStore` 的重复 Faulting 穿透；使用预编译静态 `AccountDateFormats`（`DateFormatter`）替代每次动态创建的 Foundation `Date.formatted()`；
-  - **默认展开全部历史月份与平滑静默预加载**：所有月份卡片默认呈自然展开态，首屏即时加载 500 条流水，滚动至倒数第二个月份卡片时静默预加载下 500 条，配合底部轻量指示，提供 120Hz 满帧无限连贯滚动体验；
+  - **默认展开全部历史月份与平滑静默预加载**：最近两个月份卡片默认展开，首屏即时加载 500 条流水，滚动至倒数第二个月份卡片时静默预加载下 500 条，配合底部轻量指示，提供 120Hz 满帧无限连贯滚动体验；
   - **行级模态修饰符集中提升**：复制/退款/删除确认等弹窗统一提升至 `AccountPostingsSection` 容器，单行流水彻底瘦身为纯轻量渲染。
 
 ### 4.4b 快捷记账入口与极速面板 (`Features/QuickEntry/`)
+* 快捷记账在冷打开时准备账本和交易目录，再选择默认账户及分类。截图识别可与账本准备重叠，选定账户和分类按实体标识查询。`QuickEntrySheet` 拆分为 `AmountHeader`（独立观察 `QuickEntryAmountDraft`）、`AccountChipRow`、`CategoryChipRow` 与不读取金额状态的 `Keypad`，按键输入不再重算账户筛选与分类列表；取消关闭时不刷新目录，确认保存后仅按受影响账户调用 `catalog.refreshAccountBalances`。
 * **多触发通道极速唤起**：
   - **双击手机背板（Back Tap）**：设置页分享包内已签名的「双击自动记账.shortcut」，用户在系统界面确认添加并将其绑定至「轻点背面」。个人快捷指令不能由 App 静默安装。该快捷指令先调用系统截图操作，再将截图作为参数传入 `RecognizeReceiptIntent`，不依赖局域网地址；原有自动可用的 `AppShortcutsProvider` 动作继续保留。
   - **长按 App 图标 Home Screen Quick Actions**：`Info.plist` 中注册 `UIApplicationShortcutItems`，提供「快速记一笔」快捷入口。
@@ -231,6 +250,8 @@ erDiagram
 * **动态账户与分类（`QuickReceiptOptions`）**：设置页默认账本独立保存于 `UserDefaults`，不修改 SwiftData Schema。未指定时列出各可用账本账户并标记账本；指定时只列出该账本账户。付款方式 OCR 仅调整账户顺序，不代替用户选择。分类仅列所选账户账本的非归档支出分类；默认账本删除或归档时偏好自动清空。
 
 ### 4.5 AI 智能助手与自然语言记账 (`Features/AIAssistant/`)
+* 流水查询在存储层缩小日期、状态及账本范围，跨账本转账复用真实分录范围判断。无文本过滤时用计数查询求总数，并只加载返回窗口。`systemPrompt` 将 `LedgerCategory` 查询收窄到当前活跃账本并保留已归档父分类的完整 `categoryPath`；`rankAccountsByUsage` 直接在最近 100 条 `LedgerEntry` 查询上无条件预取 `[\.postings]` 遍历分录排序。
+* **流式对话视图隔离 (`AIAssistantView.swift`)**：拆分为只观察 `entries`/`statusText` 的 `AIMessageListView` 与只观察 `draftText`/`isStreaming`/`voice` 的 `AIInputBarView`，打字不再重绘消息列表；`AIMarkdownText` 按行拆分为 `Equatable` 的 `AIMarkdownLineView` / `AIMarkdownCodeBlockView`，流式增量仅重绘末尾增长行；聊天根视图在 `@State` 缓存账户与分类名称集合供 `detectClarificationKind` 使用，避免每次输入或流式刷新查库。
 * **会话式交互与灵动 Prompt 胶囊**：
   - 在 App 内随时唤起 AI 记账助理，支持文本对话与语音输入。
   - 欢迎空状态提供 4 组卡片式快捷 Prompt 胶囊（餐饮/交通/查询/改账），配备轻量触觉反馈（`HapticFeedback.tap()`），轻点直发，降低新用户首次录入阻力。
@@ -290,6 +311,7 @@ erDiagram
 * **旧结构兼容**：已完成的结构变化保留在现有数据库中；导入收据的历史保护标记仍阻止不安全的批次整体撤回。私人设备快照和操作细节只在仓库之外保存。
 
 ### 4.8 周期记账与定时任务引擎 (`Features/Recurring/`)
+* 自动补记提前算出全部启用且自动入账规则的 `dueDates`，合并为**一次**联合 `occurrenceCandidates` 查询（并预取 `[\.postings]`），复用一批 live `LedgerEntry` 与账户模型；认领旧流水前重验 `sourceIdentifier == nil` 确保旧流水仅领用一次，账户不可用时按原顺序抛出 `unavailableAccount` 停止后续规则。每期仍独立提交游标、流水、分录及同步事件，保持原有回滚粒度。
 * **自动补记**：冷启动引导完成后、回到前台和进入规则列表时，由主 actor 串行调用 `RecurringRuleEngine.catchUp`；仅自动入账规则补齐到期流水。复用 `TransactionWriter`，流水时间取计划发生时间，规则执行游标、分录、余额和 ChangeEvent 同一数据库提交。引擎支持日/周/月/年日期计算，每月 31 日会截断至当月最后一天。
 * **非自动确认闭环（2026-09-30）**：关闭自动入账的规则不再由 catch-up 推进 `lastExecutedAt`。列表顶部展示各规则最早到期的一笔及剩余数量，用户核对金额、账户、分类、时间、备注后逐笔确认；取消不写库、不改余额或游标。确认第一笔后显示下一笔；重新启动保留待确认状态。一次性按规则 UUID 修复旧版本已推进但未写流水的手动游标，仅恢复为待确认，绝不自动扣款；确认后人为删除的流水不会再次恢复。
 * **防重与账户归属**：新流水使用 `recurring:<rule UUID>:<计划时间秒数>` 来源标识，隔离同名同金额规则。旧自动流水兼容匹配精确计划时间、金额、类型、备注和来源账户。按账户 UUID 匹配；仅旧规则缺失 UUID 时允许在规则账本内按唯一名称回退。失效/归档账户或账本拒绝执行，错误时保留游标。
@@ -330,6 +352,7 @@ erDiagram
 * **全局活跃账本管理器 (`ActiveLedgerManager`)**：
   - 基于 `@Observable @MainActor` 构建单例与环境变量，通过 `UserDefaults` 持久化 `activeLedgerID`；
   - 启动时自动解析并安全兜底（若库中尚无账本，自动创建带有基础分类的「默认账本」）；
+  - 视图只读取当前账本，启动及显式操作负责写入选择和建立兜底账本。活跃账本重复赋值不写偏好，管理页删除先查询转账，克隆读取源账本并预取分录。
   - 提供当前账本获取 `activeLedger(in:)`、账本切换 `switchTo(ledger:)`、新建账本 `createLedger(...)`、改名 `rename(...)`、归档 `archive(...)`、恢复 `unarchive(...)` 与级联删除 `delete(...)`。
   - 当活跃账本被归档或彻底删除时，引擎自动平滑回退至其他未归档活跃账本，杜绝空指针或状态失联。
 * **账本数据克隆引擎 (`cloneLedgerData`)**：

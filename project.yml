@@ -71,6 +71,7 @@ targets:
     sources:
       - path: LoveToolUITests
       - path: TestSupport
+        excludes: [LedgerPerformanceFixture.swift]
     dependencies:
       - target: LoveTool
     settings:

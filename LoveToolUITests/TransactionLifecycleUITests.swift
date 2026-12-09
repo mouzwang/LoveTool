@@ -34,9 +34,12 @@ final class TransactionLifecycleUITests: XCTestCase {
         tagButton.tap()
         let tagSearch = app.textFields["transaction-tag-search"]
         XCTAssertTrue(tagSearch.waitForExistence(timeout: 5))
-        let defaultTag = app.buttons["标签1"]
-        XCTAssertTrue(defaultTag.waitForExistence(timeout: 5))
-        defaultTag.tap()
+        let tagName = "FixtureLifecycleTag"
+        tagSearch.tap()
+        tagSearch.typeText(tagName)
+        let createTag = app.buttons["创建标签“\(tagName)”"]
+        XCTAssertTrue(createTag.waitForExistence(timeout: 5))
+        createTag.tap()
         app.buttons["transaction-quick-action-done"].tap()
 
         app.buttons["transaction-key-1"].tap()
@@ -54,9 +57,10 @@ final class TransactionLifecycleUITests: XCTestCase {
         XCTAssertTrue(categoryRow.waitForExistence(timeout: 5))
         XCTAssertTrue(waitForValue(of: categoryRow, containing: "三餐"))
         let tagRow = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "标签")).firstMatch
-        XCTAssertTrue(waitForValue(of: tagRow, containing: "标签1"))
+        XCTAssertTrue(waitForValue(of: tagRow, containing: tagName))
         let discountRow = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "优惠")).firstMatch
         XCTAssertTrue(waitForValue(of: discountRow, containing: "3.50"))
+        keepScreenshot(app, named: "implemented-synthetic-tag")
     }
 
     func testLedgerRowSwipeRevealsRefundEditAndDelete() {
@@ -150,6 +154,37 @@ final class TransactionLifecycleUITests: XCTestCase {
         app.launch()
         app.openBookkeepingFromToolbox()
         XCTAssertTrue(app.descendants(matching: .any)["ledger-empty-state"].waitForExistence(timeout: 5))
+    }
+
+    func testFirstGlobalSearchFindsPersistedTransaction() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-reset"]
+        app.launch()
+        app.openBookkeepingFromToolbox()
+        createSavingsAccount(in: app)
+
+        app.buttons["账本"].tap()
+        app.buttons["记一笔"].tap()
+        XCTAssertTrue(app.buttons["transaction-key-1"].waitForExistence(timeout: 5))
+        app.buttons["transaction-key-1"].tap()
+        app.buttons["transaction-key-2"].tap()
+        app.buttons["save-transaction-button"].tap()
+        let row = app.descendants(matching: .any).matching(identifier: "transaction-row").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        app.openBookkeepingFromToolbox()
+        app.buttons["资产"].tap()
+        app.buttons["assets_search_button"].tap()
+        let search = app.textFields["搜索所有账单、分类、备注、账户"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.typeText("12")
+        XCTAssertEqual(search.value as? String, "12")
+        XCTAssertTrue(app.staticTexts["找到 1 笔账单 (跨 1 个月份)"].waitForExistence(timeout: 10))
+        keepScreenshot(app, named: "first-global-search-result")
     }
 
     private func createSavingsAccount(in app: XCUIApplication) {

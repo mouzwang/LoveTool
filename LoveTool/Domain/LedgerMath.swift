@@ -24,52 +24,59 @@ enum LedgerMath {
         containing date: Date,
         calendar: Calendar = .current
     ) -> LedgerMonthSummary {
-        let interval = calendar.dateInterval(of: .month, for: date)
-        let confirmed = entries.filter { entry in
-            guard entry.status == .confirmed else { return false }
-            guard let interval else { return false }
-            return interval.contains(entry.occurredAt)
+        guard let interval = calendar.dateInterval(of: .month, for: date) else {
+            return LedgerSummaryTotals().summary
         }
-
-        let expense = confirmed
-            .filter { $0.kind == .expense }
-            .reduce(into: Int64.zero) { $0 += $1.amountMinor }
-        let income = confirmed
-            .filter { $0.kind == .income || $0.kind == .refund }
-            .reduce(into: Int64.zero) { $0 += $1.amountMinor }
-
-        return LedgerMonthSummary(expenseMinor: expense, incomeMinor: income)
+        var totals = LedgerSummaryTotals()
+        for entry in entries where interval.contains(entry.occurredAt) {
+            totals.include(entry)
+        }
+        return totals.summary
     }
 
     static func daySummary(entries: [LedgerEntry]) -> LedgerMonthSummary {
-        let confirmed = entries.filter { $0.status == .confirmed }
-        let expense = confirmed
-            .filter { $0.kind == .expense }
-            .reduce(into: Int64.zero) { $0 += $1.amountMinor }
-        let income = confirmed
-            .filter { $0.kind == .income || $0.kind == .refund }
-            .reduce(into: Int64.zero) { $0 += $1.amountMinor }
-        return LedgerMonthSummary(expenseMinor: expense, incomeMinor: income)
+        var totals = LedgerSummaryTotals()
+        for entry in entries { totals.include(entry) }
+        return totals.summary
     }
 }
 
+struct LedgerSummaryTotals {
+    private var expenseMinor: Int64 = 0
+    private var incomeMinor: Int64 = 0
+
+    var summary: LedgerMonthSummary {
+        LedgerMonthSummary(expenseMinor: expenseMinor, incomeMinor: incomeMinor)
+    }
+
+    mutating func include(_ entry: LedgerEntry) {
+        guard entry.status == .confirmed else { return }
+        switch entry.kind {
+        case .expense: expenseMinor += entry.amountMinor
+        case .income, .refund: incomeMinor += entry.amountMinor
+        case .transfer, .adjustment: break
+        }
+    }
+
+    mutating func add(_ subtotal: LedgerMonthSummary) {
+        expenseMinor += subtotal.expenseMinor
+        incomeMinor += subtotal.incomeMinor
+    }
+
+}
+
 enum MoneyValue {
-    private static let cnyFormatter: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.currencyCode = "CNY"
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.minimumFractionDigits = 2
-        formatter.maximumFractionDigits = 2
-        return formatter
-    }()
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+    private static let cnyFormatter = makeFormatter(currencyCode: "CNY")
+    private static let formatterLock = NSLock()
+    private static var formatters: [String: NumberFormatter] = [:]
 
     static func minorUnits(from input: String, allowsNegative: Bool = false) -> Int64? {
         let normalized = input
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: ",", with: "")
         guard !normalized.isEmpty,
-              let decimal = Decimal(string: normalized, locale: Locale(identifier: "en_US_POSIX")),
+              let decimal = Decimal(string: normalized, locale: posixLocale),
               allowsNegative || decimal >= 0 else {
             return nil
         }
@@ -83,19 +90,30 @@ enum MoneyValue {
     }
 
     static func formatted(_ minorUnits: Int64, currencyCode: String = "CNY") -> String {
-        let formatter: NumberFormatter
-        if currencyCode == "CNY" {
-            formatter = cnyFormatter
-        } else {
-            formatter = NumberFormatter()
-            formatter.numberStyle = .currency
-            formatter.currencyCode = currencyCode
-            formatter.locale = Locale(identifier: "zh_CN")
-            formatter.minimumFractionDigits = 2
-            formatter.maximumFractionDigits = 2
-        }
         let value = NSDecimalNumber(value: minorUnits).dividing(by: 100)
-        return formatter.string(from: value) ?? "¥0.00"
+        if currencyCode == "CNY" {
+            return cnyFormatter.string(from: value) ?? "¥0.00"
+        }
+        return formatterLock.withLock {
+            let formatter: NumberFormatter
+            if let cached = formatters[currencyCode] {
+                formatter = cached
+            } else {
+                formatter = makeFormatter(currencyCode: currencyCode)
+                formatters[currencyCode] = formatter
+            }
+            return formatter.string(from: value) ?? "¥0.00"
+        }
+    }
+
+    private static func makeFormatter(currencyCode: String) -> NumberFormatter {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .currency
+        formatter.currencyCode = currencyCode
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.minimumFractionDigits = 2
+        formatter.maximumFractionDigits = 2
+        return formatter
     }
 
     static func decimalString(_ minorUnits: Int64) -> String {

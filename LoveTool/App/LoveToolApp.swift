@@ -77,6 +77,7 @@ struct LoveToolApp: App {
         if fileManager.fileExists(atPath: metadataURL.path) {
             try fileManager.removeItem(at: metadataURL)
         }
+        TransactionMetadataStore.resetCachesForTesting()
     }
 
     #if DEBUG
@@ -200,5 +201,35 @@ enum PerformanceTrace {
 
     static func endJournalBackfill(total: Int) {
         os_signpost(.end, log: log, name: "JournalBackfill", "inserted=%{public}d", total)
+    }
+
+    struct Interval {
+        fileprivate let name: StaticString
+        fileprivate let id: OSSignpostID
+
+        func end() {
+            os_signpost(.end, log: PerformanceTrace.log, name: name, signpostID: id)
+        }
+    }
+
+    static func begin(_ name: StaticString) -> Interval {
+        let id = OSSignpostID(log: log)
+        os_signpost(.begin, log: log, name: name, signpostID: id)
+        return Interval(name: name, id: id)
+    }
+
+    // Carries a UI interval across callbacks without publishing view changes.
+    final class PendingInterval {
+        private var interval: Interval?
+
+        func begin(_ name: StaticString) {
+            end()
+            interval = PerformanceTrace.begin(name)
+        }
+
+        func end() {
+            interval?.end()
+            interval = nil
+        }
     }
 }

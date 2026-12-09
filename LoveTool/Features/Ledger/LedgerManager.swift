@@ -119,10 +119,18 @@ final class ActiveLedgerManager {
 
     private let storageKey = "lovetool.active-ledger-id"
 
-    private var cachedLedger: Ledger?
+    private struct CachedLedger {
+        let id: UUID
+        let ledger: Ledger
+        weak var context: ModelContext?
+    }
+
+    @ObservationIgnored private var cachedLedger: CachedLedger?
+    @ObservationIgnored private let startupLedger = Ledger(sourceIdentifier: "lovetool:default", name: "默认账本", currencyCode: "CNY")
 
     var activeLedgerID: UUID? {
         didSet {
+            guard activeLedgerID != oldValue else { return }
             if cachedLedger?.id != activeLedgerID {
                 cachedLedger = nil
             }
@@ -147,25 +155,9 @@ final class ActiveLedgerManager {
 
     /// 解析或兜底获取当前活跃账本
     func resolveActiveLedger(in context: ModelContext) -> Ledger {
-        if let cached = cachedLedger, cached.id == activeLedgerID, !cached.isArchived {
-            return cached
-        }
-
-        let descriptor = FetchDescriptor<Ledger>(
-            predicate: #Predicate<Ledger> { !$0.isArchived },
-            sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.createdAt)]
-        )
-        let ledgers = (try? context.fetch(descriptor)) ?? []
-
-        if let currentID = activeLedgerID, let found = ledgers.first(where: { $0.id == currentID }) {
-            self.cachedLedger = found
-            return found
-        }
-
-        if let first = ledgers.first {
-            self.activeLedgerID = first.id
-            self.cachedLedger = first
-            return first
+        if let ledger = selectedLedger(in: context) {
+            switchTo(ledger: ledger)
+            return ledger
         }
 
         // 兜底创建默认账本
@@ -177,13 +169,12 @@ final class ActiveLedgerManager {
         context.insert(defaultLedger)
         LedgerCategorySeeder.seedDefaultCategories(for: defaultLedger, in: context)
         try? context.save()
-        self.activeLedgerID = defaultLedger.id
-        self.cachedLedger = defaultLedger
+        switchTo(ledger: defaultLedger)
         return defaultLedger
     }
 
     func switchTo(ledger: Ledger) {
-        self.cachedLedger = ledger
+        self.cachedLedger = CachedLedger(id: ledger.id, ledger: ledger, context: ledger.modelContext)
         self.activeLedgerID = ledger.id
     }
 
@@ -238,10 +229,13 @@ final class ActiveLedgerManager {
         in context: ModelContext
     ) {
         // 1. 克隆分类体系 (LedgerCategory)
-        let allCategories = (try? context.fetch(FetchDescriptor<LedgerCategory>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
-        let sourceCategories = allCategories.filter { cat in
-            cat.ledger?.id == sourceLedger.id || (sourceLedger.isDefault && cat.ledger == nil)
-        }
+        let sourceID = sourceLedger.id
+        let includesLegacy = sourceLedger.isDefault
+        let categoryDescriptor = FetchDescriptor<LedgerCategory>(
+            predicate: #Predicate { $0.ledger?.id == sourceID || (includesLegacy && $0.ledger == nil) },
+            sortBy: [SortDescriptor(\.sortOrder)]
+        )
+        let sourceCategories = (try? context.fetch(categoryDescriptor)) ?? []
 
         var categorySourceIDMap: [String: String] = [:]
         let ledgerPrefix = ":\(targetLedger.id.uuidString.prefix(8))"
@@ -295,10 +289,11 @@ final class ActiveLedgerManager {
         }
 
         // 2. 克隆资产账户 (Account)
-        let allAccounts = (try? context.fetch(FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
-        let sourceAccounts = allAccounts.filter { acc in
-            acc.ledger?.id == sourceLedger.id || (sourceLedger.isDefault && acc.ledger == nil)
-        }
+        let accountDescriptor = FetchDescriptor<Account>(
+            predicate: #Predicate { $0.ledger?.id == sourceID || (includesLegacy && $0.ledger == nil) },
+            sortBy: [SortDescriptor(\.sortOrder)]
+        )
+        let sourceAccounts = (try? context.fetch(accountDescriptor)) ?? []
 
         var accountMap: [UUID: Account] = [:]
 
@@ -330,10 +325,12 @@ final class ActiveLedgerManager {
 
         // 3. 若为全量数据克隆，克隆全部流水 (LedgerEntry) 与分录 (Posting)
         if scope == .fullData {
-            let allEntries = (try? context.fetch(FetchDescriptor<LedgerEntry>(sortBy: [SortDescriptor(\.occurredAt)]))) ?? []
-            let sourceEntries = allEntries.filter { ent in
-                ent.ledger?.id == sourceLedger.id || (sourceLedger.isDefault && ent.ledger == nil)
-            }
+            var entryDescriptor = FetchDescriptor<LedgerEntry>(
+                predicate: LedgerScope.primaryLedgerPredicate(sourceID, includesLegacyEntries: includesLegacy),
+                sortBy: [SortDescriptor(\.occurredAt)]
+            )
+            entryDescriptor.relationshipKeyPathsForPrefetching = [\.postings]
+            let sourceEntries = (try? context.fetch(entryDescriptor)) ?? []
 
             for oldEntry in sourceEntries {
                 let mappedCategorySourceID = oldEntry.categorySourceIdentifier.flatMap { categorySourceIDMap[$0] }
@@ -396,7 +393,7 @@ final class ActiveLedgerManager {
         ledger.name = trimmed
         ledger.updatedAt = .now
         if cachedLedger?.id == ledger.id {
-            cachedLedger = ledger
+            cachedLedger = CachedLedger(id: ledger.id, ledger: ledger, context: context)
         }
         try? context.save()
     }
@@ -423,7 +420,8 @@ final class ActiveLedgerManager {
     }
 
     func delete(ledger: Ledger, in context: ModelContext) throws {
-        let entries = try context.fetch(FetchDescriptor<LedgerEntry>())
+        let transfer = EntryKind.transfer.rawValue
+        let entries = try context.fetch(FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.kindRaw == transfer }))
         let linkedCrossLedgerTransfers = entries.filter {
             LedgerScope.isCrossLedgerTransfer($0) && LedgerScope.contains($0, ledgerID: ledger.id)
         }
@@ -460,9 +458,32 @@ final class ActiveLedgerManager {
         try? context.save()
     }
 
-    /// 获取当前活跃账本
+    private func selectedLedger(in context: ModelContext) -> Ledger? {
+        let requestedID = activeLedgerID
+        if let cachedLedger, cachedLedger.context === context, cachedLedger.id == requestedID,
+           !cachedLedger.ledger.isDeleted, !cachedLedger.ledger.isArchived {
+            return cachedLedger.ledger
+        }
+        if let id = requestedID {
+            var requested = FetchDescriptor<Ledger>(predicate: #Predicate { $0.id == id && !$0.isArchived })
+            requested.fetchLimit = 1
+            if let match = try? context.fetch(requested).first, !match.isArchived { return match }
+        }
+        var first = FetchDescriptor<Ledger>(
+            predicate: #Predicate { !$0.isArchived },
+            sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.createdAt)]
+        )
+        if !context.hasChanges { first.fetchLimit = 1 }
+        return try? context.fetch(first).first { !$0.isArchived }
+    }
+
     func activeLedger(in context: ModelContext) -> Ledger {
         resolveActiveLedger(in: context)
+    }
+
+    /// A view may render while the asynchronous startup is still creating the default ledger.
+    func displayedLedger(in context: ModelContext) -> Ledger {
+        selectedLedger(in: context) ?? startupLedger
     }
 }
 

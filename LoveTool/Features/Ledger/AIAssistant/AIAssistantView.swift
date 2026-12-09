@@ -8,10 +8,9 @@ struct AIAssistantView: View {
     let defaultAccountID: UUID?
     let defaultAccountName: String?
     @Bindable var manager: AIAssistantConversationManager
-    @State private var voice = AIVoiceInputController()
     @State private var editingEntry: LedgerEntry?
-    @State private var draftBaseBeforeRecording = ""
-    @FocusState private var isInputFocused: Bool
+    @State private var cachedAccountNames: Set<String> = []
+    @State private var cachedCategoryNames: Set<String> = []
 
     init(
         manager: AIAssistantConversationManager = .shared,
@@ -34,11 +33,36 @@ struct AIAssistantView: View {
     }
 
     var body: some View {
-        @Bindable var activeSession = manager.activeSession
+        let activeSession = manager.activeSession
         NavigationStack {
             Group {
                 if activeSession.isConfigured {
-                    conversationContent
+                    VStack(spacing: 0) {
+                        if let defaultAccountName {
+                            Text("当前账户：\(defaultAccountName)")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                        }
+                        AIMessageListView(
+                            session: activeSession,
+                            manager: manager,
+                            selectableAccountNames: cachedAccountNames,
+                            categoryNames: cachedCategoryNames,
+                            onOpenEditor: openEditor(id:),
+                            onCatalogRefresh: {
+                                catalog.refresh(from: modelContext)
+                                rebuildClarificationNameCache()
+                            }
+                        )
+                        AIInputBarView(
+                            session: activeSession,
+                            manager: manager
+                        )
+                    }
+                    .background(AppTheme.canvas)
                 } else {
                     unconfiguredContent
                 }
@@ -58,6 +82,7 @@ struct AIAssistantView: View {
                     session.refreshCard(for: entry.id, context: modelContext)
                     editingEntry = nil
                     catalog.refresh(from: modelContext)
+                    rebuildClarificationNameCache()
                 })
             }
             .onAppear {
@@ -65,18 +90,22 @@ struct AIAssistantView: View {
                 if !catalog.isReady {
                     catalog.refresh(from: modelContext)
                 }
-                voice.onTranscriptChange = { transcript in
-                    let base = draftBaseBeforeRecording
-                    if transcript.isEmpty {
-                        session.draftText = base
-                    } else if base.isEmpty {
-                        session.draftText = transcript
-                    } else {
-                        session.draftText = base + " " + transcript
-                    }
-                }
+                rebuildClarificationNameCache()
+            }
+            .onChange(of: catalog.accounts) { _, _ in
+                rebuildClarificationNameCache()
             }
         }
+    }
+
+    private func rebuildClarificationNameCache() {
+        cachedAccountNames = Set(
+            catalog.accounts
+                .filter { !$0.isArchived && $0.isSelectable }
+                .map(\.name)
+        )
+        let categories = (try? modelContext.fetch(FetchDescriptor<LedgerCategory>())) ?? []
+        cachedCategoryNames = Set(categories.filter { !$0.isArchived }.map(\.name))
     }
 
     private var historyMenu: some View {
@@ -139,23 +168,62 @@ struct AIAssistantView: View {
         .accessibilityIdentifier("ai-history-menu")
     }
 
-    private var conversationContent: some View {
-        VStack(spacing: 0) {
-            if let defaultAccountName {
-                Text("当前账户：\(defaultAccountName)")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-            }
-            messageList
-            inputBar
-        }
-        .background(AppTheme.canvas)
+    private func openEditor(id: UUID) {
+        let descriptor = FetchDescriptor<LedgerEntry>(
+            predicate: #Predicate { $0.id == id }
+        )
+        editingEntry = try? modelContext.fetch(descriptor).first
     }
 
-    private var messageList: some View {
+    private var unconfiguredContent: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "sparkles.rectangle.stack")
+                .font(.system(size: 44))
+                .foregroundStyle(AppTheme.secondaryText)
+            Text("AI 记账还未配置")
+                .font(.headline)
+            Text("需要在设置中填写 OpenAI 兼容接口的地址、API Key 和模型名称才能使用。")
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.secondaryText)
+                .multilineTextAlignment(.center)
+            NavigationLink("去设置") {
+                AIAssistantSettingsView()
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AppTheme.canvas)
+    }
+}
+
+/// Observes only `session.entries` and `session.statusText` so typing in the input bar
+/// never re-evaluates the message list or markdown bubbles.
+private struct AIMessageListView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(TransactionCatalog.self) private var catalog
+    let session: AIAssistantSession
+    let manager: AIAssistantConversationManager
+    let selectableAccountNames: Set<String>
+    let categoryNames: Set<String>
+    let onOpenEditor: (UUID) -> Void
+    let onCatalogRefresh: () -> Void
+
+    private struct PromptSample: Identifiable {
+        let id: String
+        let icon: String
+        let title: String
+        let prompt: String
+    }
+
+    private static let samplePrompts: [PromptSample] = [
+        PromptSample(id: "food", icon: "fork.knife", title: "记餐饮", prompt: "记一笔午饭 35 块，用支付宝，备注公司楼下"),
+        PromptSample(id: "transport", icon: "car.fill", title: "记交通", prompt: "昨天打车回家花了 23，微信付的"),
+        PromptSample(id: "query", icon: "chart.pie.fill", title: "查开销", prompt: "这个月吃饭一共花了多少？"),
+        PromptSample(id: "edit", icon: "pencil.and.outline", title: "改账单", prompt: "把刚才那笔改成 40")
+    ]
+
+    var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -188,22 +256,6 @@ struct AIAssistantView: View {
         }
     }
 
-    private struct PromptSample: Identifiable {
-        let id = UUID()
-        let icon: String
-        let title: String
-        let prompt: String
-    }
-
-    private var samplePrompts: [PromptSample] {
-        [
-            PromptSample(icon: "fork.knife", title: "记餐饮", prompt: "记一笔午饭 35 块，用支付宝，备注公司楼下"),
-            PromptSample(icon: "car.fill", title: "记交通", prompt: "昨天打车回家花了 23，微信付的"),
-            PromptSample(icon: "chart.pie.fill", title: "查开销", prompt: "这个月吃饭一共花了多少？"),
-            PromptSample(icon: "pencil.and.outline", title: "改账单", prompt: "把刚才那笔改成 40")
-        ]
-    }
-
     private var welcomeHint: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
@@ -219,7 +271,7 @@ struct AIAssistantView: View {
             }
 
             VStack(spacing: 8) {
-                ForEach(Array(samplePrompts.enumerated()), id: \.element.id) { index, sample in
+                ForEach(Array(Self.samplePrompts.enumerated()), id: \.element.id) { index, sample in
                     Button {
                         HapticFeedback.tap()
                         manager.updateTitleIfNeeded(for: manager.activeConversationID, fromUserMessage: sample.prompt)
@@ -315,46 +367,19 @@ struct AIAssistantView: View {
                             .background(.white, in: RoundedRectangle(cornerRadius: 16))
                     }
 
-                    let clarificationKind = AIOptionExtractor.detectClarificationKind(text: text, options: options, context: modelContext)
+                    let clarificationKind = AIOptionExtractor.detectClarificationKind(
+                        text: text,
+                        options: options,
+                        selectableAccountNames: selectableAccountNames,
+                        categoryNames: categoryNames
+                    )
 
                     if !options.isEmpty || clarificationKind != .none {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(options, id: \.self) { option in
-                                    Button {
-                                        HapticFeedback.tap()
-                                        session.send(text: option, context: modelContext)
-                                    } label: {
-                                        HStack(spacing: 5) {
-                                            Image(systemName: "hand.tap")
-                                                .font(.system(size: 11, weight: .semibold))
-                                            Text(option)
-                                                .font(.system(size: 13, weight: .medium))
-                                        }
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(Color.white)
-                                        .foregroundStyle(AppTheme.blue)
-                                        .clipShape(Capsule())
-                                        .overlay(
-                                            Capsule()
-                                                .stroke(AppTheme.blue.opacity(0.35), lineWidth: 1)
-                                        )
-                                        .shadow(color: Color.black.opacity(0.04), radius: 3, y: 1)
-                                    }
-                                    .buttonStyle(.tactile)
-                                    .disabled(session.isStreaming)
-                                    .accessibilityIdentifier("clarification-option-\(option)")
-                                }
-
-                                if clarificationKind == .account {
-                                    moreAccountsClarificationMenu
-                                } else if clarificationKind == .category {
-                                    moreCategoriesClarificationMenu
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
+                        AIClarificationOptionsBar(
+                            session: session,
+                            options: options,
+                            clarificationKind: clarificationKind
+                        )
                     }
                 }
                 Spacer(minLength: 48)
@@ -364,7 +389,7 @@ struct AIAssistantView: View {
                 AITransactionCardView(
                     snapshot: snapshot,
                     action: action,
-                    onEdit: (action == .created || action == .updated) ? { openEditor(id: snapshot.id) } : nil,
+                    onEdit: (action == .created || action == .updated) ? { onOpenEditor(snapshot.id) } : nil,
                     onUndo: undoCallback(cardID: cardID, snapshot: snapshot, action: action),
                     onSelectCategory: { name, sourceIdentifier in
                         HapticFeedback.tap()
@@ -375,7 +400,7 @@ struct AIAssistantView: View {
                             newCategorySourceIdentifier: sourceIdentifier,
                             context: modelContext
                         )
-                        catalog.refresh(from: modelContext)
+                        onCatalogRefresh()
                     },
                     onSelectAccount: { accountID in
                         HapticFeedback.tap()
@@ -385,7 +410,7 @@ struct AIAssistantView: View {
                             newAccountID: accountID,
                             context: modelContext
                         )
-                        catalog.refresh(from: modelContext)
+                        onCatalogRefresh()
                     },
                     rootCategories: catalog.roots(kind: snapshot.kind, ledgerID: snapshot.ledgerID),
                     childrenOfCategory: { catalog.children(of: $0) },
@@ -412,10 +437,10 @@ struct AIAssistantView: View {
                         } else {
                             session.undoBatch(cardEntryID: cardID, snapshots: snapshots, context: modelContext)
                         }
-                        catalog.refresh(from: modelContext)
+                        onCatalogRefresh()
                     },
                     onEdit: { snapshot in
-                        openEditor(id: snapshot.id)
+                        onOpenEditor(snapshot.id)
                     }
                 )
                 Spacer(minLength: 20)
@@ -444,84 +469,67 @@ struct AIAssistantView: View {
         }
     }
 
-    private var draftTextBinding: Binding<String> {
-        Binding(
-            get: { session.draftText },
-            set: { session.draftText = $0 }
-        )
+    private func undoCallback(
+        cardID: UUID,
+        snapshot: AITransactionSnapshot,
+        action: AITransactionCardAction
+    ) -> (() -> Void)? {
+        switch action {
+        case .created:
+            return { session.undoCreate(cardEntryID: cardID, snapshot: snapshot, context: modelContext) }
+        case .deleted:
+            return { session.undoDelete(cardEntryID: cardID, snapshot: snapshot, context: modelContext) }
+        case .updated:
+            return nil
+        }
     }
+}
 
-    private var inputBar: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                TextField("描述一笔流水，或提出查询…", text: draftTextBinding, axis: .vertical)
-                    .font(.subheadline)
-                    .lineLimit(1...4)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 18))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18)
-                            .strokeBorder(voice.isRecording ? AppTheme.expense : .clear, lineWidth: 1.5)
-                    )
-                    .focused($isInputFocused)
-                    .onSubmit { submit() }
-                    .accessibilityIdentifier("ai-input-field")
+private struct AIClarificationOptionsBar: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(TransactionCatalog.self) private var catalog
+    let session: AIAssistantSession
+    let options: [String]
+    let clarificationKind: AIClarificationKind
 
-                micButton
-
-                if session.isStreaming {
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(options, id: \.self) { option in
                     Button {
                         HapticFeedback.tap()
-                        session.stop()
+                        session.send(text: option, context: modelContext)
                     } label: {
-                        Image(systemName: "stop.circle.fill")
-                            .font(.system(size: 30))
-                            .foregroundStyle(AppTheme.expense)
+                        HStack(spacing: 5) {
+                            Image(systemName: "hand.tap")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(option)
+                                .font(.system(size: 13, weight: .medium))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Color.white)
+                        .foregroundStyle(AppTheme.blue)
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(AppTheme.blue.opacity(0.35), lineWidth: 1)
+                        )
+                        .shadow(color: Color.black.opacity(0.04), radius: 3, y: 1)
                     }
                     .buttonStyle(.tactile)
-                    .accessibilityLabel("停止生成")
-                    .accessibilityIdentifier("ai-stop-button")
-                } else {
-                    Button(action: submit) {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 30))
-                            .foregroundStyle(canSend ? AppTheme.blue : Color(hex: "C8CBD0"))
-                    }
-                    .buttonStyle(.tactile)
-                    .disabled(!canSend)
-                    .accessibilityLabel("发送")
-                    .accessibilityIdentifier("ai-send-button")
+                    .disabled(session.isStreaming)
+                    .accessibilityIdentifier("clarification-option-\(option)")
                 }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(AppTheme.canvas)
-    }
 
-    private var micButton: some View {
-        Image(systemName: voice.isRecording ? "mic.fill" : "mic")
-            .font(.system(size: 20, weight: .medium))
-            .foregroundStyle(voice.isRecording ? AppTheme.expense : AppTheme.secondaryText)
-            .frame(width: 40, height: 40)
-            .background(
-                voice.isRecording ? AppTheme.expense.opacity(0.12) : Color.white,
-                in: Circle()
-            )
-            .onLongPressGesture(minimumDuration: .infinity, maximumDistance: .infinity) {
-            } onPressingChanged: { pressing in
-                if pressing {
-                    draftBaseBeforeRecording = session.draftText
-                    voice.start()
-                } else {
-                    voice.stop()
-                    isInputFocused = true
+                if clarificationKind == .account {
+                    moreAccountsClarificationMenu
+                } else if clarificationKind == .category {
+                    moreCategoriesClarificationMenu
                 }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("按住说话")
-            .accessibilityIdentifier("ai-mic-button")
+            .padding(.vertical, 2)
+        }
     }
 
     @ViewBuilder
@@ -624,33 +632,110 @@ struct AIAssistantView: View {
             .accessibilityIdentifier("clarification-more-categories")
         }
     }
+}
 
-    private func undoCallback(
-        cardID: UUID,
-        snapshot: AITransactionSnapshot,
-        action: AITransactionCardAction
-    ) -> (() -> Void)? {
-        switch action {
-        case .created:
-            return { session.undoCreate(cardEntryID: cardID, snapshot: snapshot, context: modelContext) }
-        case .deleted:
-            return { session.undoDelete(cardEntryID: cardID, snapshot: snapshot, context: modelContext) }
-        case .updated:
-            return nil
-        }
-    }
+/// Observes only `session.draftText`, `session.isStreaming`, and `voice`
+/// so typing and voice recording never invalidate the message list.
+private struct AIInputBarView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Bindable var session: AIAssistantSession
+    let manager: AIAssistantConversationManager
+    @State private var voice = AIVoiceInputController()
+    @State private var draftBaseBeforeRecording = ""
+    @FocusState private var isInputFocused: Bool
 
-    private func openEditor(id: UUID) {
-        let descriptor = FetchDescriptor<LedgerEntry>(
-            predicate: #Predicate { $0.id == id }
-        )
-        editingEntry = try? modelContext.fetch(descriptor).first
-    }
+    private static let disabledSendColor = Color(hex: "C8CBD0")
 
     private var canSend: Bool {
         !session.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !session.isStreaming
             && !voice.isRecording
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                TextField("描述一笔流水，或提出查询…", text: $session.draftText, axis: .vertical)
+                    .font(.subheadline)
+                    .lineLimit(1...4)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 18))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18)
+                            .strokeBorder(voice.isRecording ? AppTheme.expense : .clear, lineWidth: 1.5)
+                    )
+                    .focused($isInputFocused)
+                    .onSubmit { submit() }
+                    .accessibilityIdentifier("ai-input-field")
+
+                micButton
+
+                if session.isStreaming {
+                    Button {
+                        HapticFeedback.tap()
+                        session.stop()
+                    } label: {
+                        Image(systemName: "stop.circle.fill")
+                            .font(.system(size: 30))
+                            .foregroundStyle(AppTheme.expense)
+                    }
+                    .buttonStyle(.tactile)
+                    .accessibilityLabel("停止生成")
+                    .accessibilityIdentifier("ai-stop-button")
+                } else {
+                    Button(action: submit) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 30))
+                            .foregroundStyle(canSend ? AppTheme.blue : Self.disabledSendColor)
+                    }
+                    .buttonStyle(.tactile)
+                    .disabled(!canSend)
+                    .accessibilityLabel("发送")
+                    .accessibilityIdentifier("ai-send-button")
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(AppTheme.canvas)
+        .onAppear {
+            voice.onTranscriptChange = { transcript in
+                let base = draftBaseBeforeRecording
+                let targetSession = manager.activeSession
+                if transcript.isEmpty {
+                    targetSession.draftText = base
+                } else if base.isEmpty {
+                    targetSession.draftText = transcript
+                } else {
+                    targetSession.draftText = base + " " + transcript
+                }
+            }
+        }
+    }
+
+    private var micButton: some View {
+        Image(systemName: voice.isRecording ? "mic.fill" : "mic")
+            .font(.system(size: 20, weight: .medium))
+            .foregroundStyle(voice.isRecording ? AppTheme.expense : AppTheme.secondaryText)
+            .frame(width: 40, height: 40)
+            .background(
+                voice.isRecording ? AppTheme.expense.opacity(0.12) : Color.white,
+                in: Circle()
+            )
+            .onLongPressGesture(minimumDuration: .infinity, maximumDistance: .infinity) {
+            } onPressingChanged: { pressing in
+                if pressing {
+                    draftBaseBeforeRecording = session.draftText
+                    voice.start()
+                } else {
+                    voice.stop()
+                    isInputFocused = true
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("按住说话")
+            .accessibilityIdentifier("ai-mic-button")
     }
 
     private func submit() {
@@ -659,27 +744,6 @@ struct AIAssistantView: View {
         let text = session.draftText
         manager.updateTitleIfNeeded(for: manager.activeConversationID, fromUserMessage: text)
         session.send(text: text, context: modelContext)
-    }
-
-    private var unconfiguredContent: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "sparkles.rectangle.stack")
-                .font(.system(size: 44))
-                .foregroundStyle(AppTheme.secondaryText)
-            Text("AI 记账还未配置")
-                .font(.headline)
-            Text("需要在设置中填写 OpenAI 兼容接口的地址、API Key 和模型名称才能使用。")
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.secondaryText)
-                .multilineTextAlignment(.center)
-            NavigationLink("去设置") {
-                AIAssistantSettingsView()
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(AppTheme.canvas)
     }
 }
 
@@ -1037,38 +1101,52 @@ struct AIMarkdownText: View {
     @ViewBuilder
     private func blockView(_ block: (isCode: Bool, lines: [String])) -> some View {
         if block.isCode {
-            Text(block.lines.joined(separator: "\n"))
-                .font(.caption.monospaced())
-                .textSelection(.enabled)
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(hex: "202226").opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            AIMarkdownCodeBlockView(code: block.lines.joined(separator: "\n"))
+                .equatable()
         } else {
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(block.lines.enumerated()), id: \.offset) { _, line in
-                    lineView(line)
+                    AIMarkdownLineView(line: line)
+                        .equatable()
                 }
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func lineView(_ line: String) -> some View {
+private struct AIMarkdownCodeBlockView: View, Equatable {
+    let code: String
+    private static let codeBackground = Color(hex: "202226").opacity(0.06)
+
+    var body: some View {
+        Text(code)
+            .font(.caption.monospaced())
+            .textSelection(.enabled)
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Self.codeBackground, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+private struct AIMarkdownLineView: View, Equatable {
+    let line: String
+
+    var body: some View {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("•")
-                inlineText(String(trimmed.dropFirst(2)))
+                Self.inlineText(String(trimmed.dropFirst(2)))
             }
         } else if trimmed.hasPrefix("#") {
-            inlineText(trimmed.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces))
+            Self.inlineText(trimmed.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces))
                 .font(.subheadline.weight(.semibold))
         } else {
-            inlineText(trimmed)
+            Self.inlineText(trimmed)
         }
     }
 
-    private func inlineText(_ text: String) -> Text {
+    private static func inlineText(_ text: String) -> Text {
         if let attributed = try? AttributedString(
             markdown: text,
             options: AttributedString.MarkdownParsingOptions(

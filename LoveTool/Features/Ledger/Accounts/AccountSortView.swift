@@ -29,10 +29,11 @@ struct AccountSortView: View {
     }
 
     var body: some View {
+        let accountsByGroup = Dictionary(grouping: accounts, by: \.group)
         NavigationStack {
             List {
                 ForEach(groupOrder) { group in
-                    let groupAccounts = accounts.filter { $0.group == group }
+                    let groupAccounts = accountsByGroup[group] ?? []
                     if !groupAccounts.isEmpty {
                         Section {
                             ForEach(groupAccounts) { account in

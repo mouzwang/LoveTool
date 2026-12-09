@@ -13,8 +13,9 @@ enum QuickEntryPreferences {
     @MainActor
     static func validDefaultLedgerID(in context: ModelContext) -> UUID? {
         guard let id = defaultLedgerID else { return nil }
-        let ledgers = (try? context.fetch(FetchDescriptor<Ledger>())) ?? []
-        guard ledgers.contains(where: { $0.id == id && !$0.isArchived }) else {
+        var descriptor = FetchDescriptor<Ledger>(predicate: #Predicate { $0.id == id && !$0.isArchived })
+        descriptor.fetchLimit = 1
+        guard (try? context.fetch(descriptor).first) != nil else {
             defaultLedgerID = nil
             return nil
         }
@@ -80,17 +81,19 @@ enum QuickReceiptChoices {
             guard let ledger = account.ledger, !ledger.isArchived, !account.isArchived, account.isSelectable else { return false }
             return defaultID == nil || ledger.id == defaultID
         }
+        let scores = Dictionary(uniqueKeysWithValues: eligible.map { ($0.id, accountMatchScore($0, paymentMethod: paymentMethod)) })
         let ordered = eligible.sorted { lhs, rhs in
-            let l = accountMatchScore(lhs, paymentMethod: paymentMethod)
-            let r = accountMatchScore(rhs, paymentMethod: paymentMethod)
-            return l == r ? lhs.sortOrder < rhs.sortOrder : l > r
+            let left = scores[lhs.id, default: 0]
+            let right = scores[rhs.id, default: 0]
+            return left == right ? lhs.sortOrder < rhs.sortOrder : left > right
         }
         let baseTitles = ordered.map { account in
             defaultID == nil ? "\(account.name) · \(account.ledger?.name ?? "")" : account.name
         }
+        let counts = baseTitles.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
         return ordered.enumerated().map { index, account in
             let base = baseTitles[index]
-            let title = baseTitles.filter { $0 == base }.count > 1
+            let title = counts[base, default: 0] > 1
                 ? "\(base) (\(account.id.uuidString.prefix(4)))" : base
             return QuickReceiptChoice(title: title, id: account.id)
         }
@@ -98,17 +101,29 @@ enum QuickReceiptChoices {
 
     @MainActor
     static func categories(in context: ModelContext, accountID: UUID) -> [QuickReceiptChoice] {
-        let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
-        guard let account = accounts.first(where: { $0.id == accountID }), let ledgerID = account.ledger?.id else { return [] }
+        guard let account = account(id: accountID, in: context), let ledgerID = account.ledger?.id else { return [] }
         let all = (try? context.fetch(FetchDescriptor<LedgerCategory>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
         let eligible = all.filter { $0.ledger?.id == ledgerID && !$0.isArchived && $0.kind == .expense }
+        let counts = eligible.reduce(into: [String: Int]()) { $0[$1.name, default: 0] += 1 }
         return eligible.map { category in
-            let duplicates = eligible.filter { $0.name == category.name }.count
+            let duplicates = counts[category.name, default: 0]
             return QuickReceiptChoice(
                 title: duplicates > 1 ? "\(category.name) (\(category.id.uuidString.prefix(4)))" : category.name,
                 id: category.id
             )
         }
+    }
+
+    static func account(id: UUID, in context: ModelContext) -> Account? {
+        var descriptor = FetchDescriptor<Account>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try? context.fetch(descriptor).first
+    }
+
+    static func category(id: UUID, in context: ModelContext) -> LedgerCategory? {
+        var descriptor = FetchDescriptor<LedgerCategory>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try? context.fetch(descriptor).first
     }
 
     private static func accountMatchScore(_ account: Account, paymentMethod: String?) -> Int {

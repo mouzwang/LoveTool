@@ -272,12 +272,59 @@ final class RecurringRuleEngine {
               calculateDueDates(rule: rule, to: now).first == occurrence.dueDate else {
             throw RecurringExecutionError.noLongerPending
         }
-        return try commit(rule: rule, dueDate: occurrence.dueDate, in: context)
+        let accounts = try context.fetch(FetchDescriptor<Account>())
+        var candidates = try occurrenceCandidates(rule: rule, dates: [occurrence.dueDate], in: context)
+        return try commit(rule: rule, dueDate: occurrence.dueDate, accounts: accounts, candidates: &candidates, in: context).entry
+    }
+
+    private struct OccurrenceCandidates {
+        var byIdentifier: [String: LedgerEntry] = [:]
+        var legacyByDate: [Date: [LedgerEntry]] = [:]
     }
 
     @MainActor
-    private static func commit(rule: RecurringRule, dueDate: Date, in context: ModelContext) throws -> LedgerEntry {
-        let accounts = try context.fetch(FetchDescriptor<Account>())
+    private static func occurrenceCandidates(
+        rule: RecurringRule, dates: [Date], in context: ModelContext
+    ) throws -> OccurrenceCandidates {
+        try occurrenceCandidates(dueRules: [(rule, dates)], in: context)
+    }
+
+    @MainActor
+    private static func occurrenceCandidates(
+        dueRules: [(rule: RecurringRule, dates: [Date])], in context: ModelContext
+    ) throws -> OccurrenceCandidates {
+        var identifiers: [String?] = []
+        var dateSet = Set<Date>()
+        for (rule, dates) in dueRules {
+            for date in dates {
+                identifiers.append(occurrenceIdentifier(rule: rule, dueDate: date))
+                dateSet.insert(date)
+            }
+        }
+        guard !identifiers.isEmpty else { return OccurrenceCandidates() }
+        let dates = Array(dateSet)
+        var descriptor = FetchDescriptor<LedgerEntry>(predicate: #Predicate {
+            identifiers.contains($0.sourceIdentifier) || ($0.sourceIdentifier == nil && dates.contains($0.occurredAt))
+        })
+        descriptor.relationshipKeyPathsForPrefetching = [\.postings]
+        var candidates = OccurrenceCandidates()
+        for entry in try context.fetch(descriptor) {
+            if let identifier = entry.sourceIdentifier {
+                if candidates.byIdentifier[identifier] == nil {
+                    candidates.byIdentifier[identifier] = entry
+                }
+            } else {
+                candidates.legacyByDate[entry.occurredAt, default: []].append(entry)
+            }
+        }
+        return candidates
+    }
+
+    @MainActor
+    private static func commit(
+        rule: RecurringRule, dueDate: Date, accounts: [Account],
+        candidates: inout OccurrenceCandidates, in context: ModelContext
+    ) throws -> (entry: LedgerEntry, created: Bool) {
         // Names are a legacy fallback within the rule's ledger only. A missing UUID
         // must never silently charge another account with the same name.
         func resolve(id: UUID?, name: String?) -> Account? {
@@ -300,18 +347,17 @@ final class RecurringRuleEngine {
             }
         }
         let identifier = occurrenceIdentifier(rule: rule, dueDate: dueDate)
-        let entries = try context.fetch(FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.sourceIdentifier == identifier }))
         let previousCursor = rule.lastExecutedAt
         let previousUpdatedAt = rule.updatedAt
         rule.lastExecutedAt = dueDate
         rule.updatedAt = .now
         do {
-            if let existing = entries.first {
+            if let existing = candidates.byIdentifier[identifier] {
                 try context.save()
-                return existing
+                return (existing, false)
             }
             // Preserve compatibility with occurrences created before stable IDs existed.
-            let legacy = try context.fetch(FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.occurredAt == dueDate }))
+            let legacy = candidates.legacyByDate[dueDate] ?? []
             if let existing = legacy.first(where: {
                 $0.sourceIdentifier == nil && $0.note == rule.formattedEntryNote()
                     && $0.amountMinor == rule.amountMinor && $0.kind == rule.kind
@@ -319,18 +365,19 @@ final class RecurringRuleEngine {
             }) {
                 existing.sourceIdentifier = identifier
                 try context.save()
-                return existing
+                candidates.byIdentifier[identifier] = existing
+                return (existing, true)
             }
             // Rule cursor, entry, postings and change event are persisted together.
-            let entry = LedgerEntry(sourceIdentifier: identifier, kind: rule.kind, amountMinor: rule.amountMinor, ledger: ledger)
-            context.insert(entry)
-            return try TransactionWriter.save(draft: TransactionDraft(
-                kind: rule.kind, amountMinor: rule.amountMinor,
+            let saved = try TransactionWriter.save(draft: TransactionDraft(
+                kind: rule.kind, sourceIdentifier: identifier, amountMinor: rule.amountMinor,
                 categoryName: rule.categoryName, categorySourceIdentifier: rule.categorySourceIdentifier,
                 note: rule.formattedEntryNote(), occurredAt: dueDate,
                 sourceAccount: source, destinationAccount: rule.kind == .transfer ? destination : nil,
                 ledger: ledger
-            ), editing: entry, in: context)
+            ), in: context)
+            candidates.byIdentifier[identifier] = saved
+            return (saved, true)
         } catch {
             context.rollback()
             rule.lastExecutedAt = previousCursor
@@ -370,15 +417,24 @@ final class RecurringRuleEngine {
     @MainActor
     @discardableResult
     static func catchUp(in context: ModelContext, now: Date = .now) throws -> Int {
+        let trace = PerformanceTrace.begin("RecurringCatchUp")
+        defer { trace.end() }
         let rules = try context.fetch(FetchDescriptor<RecurringRule>())
         try repairLegacyManualCursors(rules: rules, in: context)
+        let dueRules: [(rule: RecurringRule, dates: [Date])] = rules.compactMap { rule in
+            guard rule.isEnabled && rule.isAutoCommit else { return nil }
+            let dates = calculateDueDates(rule: rule, to: now)
+            return dates.isEmpty ? nil : (rule, dates)
+        }
+        guard !dueRules.isEmpty else { return 0 }
+        let accounts = try context.fetch(FetchDescriptor<Account>())
+        var candidates = try occurrenceCandidates(dueRules: dueRules, in: context)
         var created = 0
-        for rule in rules where rule.isEnabled && rule.isAutoCommit {
-            for date in calculateDueDates(rule: rule, to: now) {
-                let id = occurrenceIdentifier(rule: rule, dueDate: date)
-                let existed = try context.fetch(FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.sourceIdentifier == id })).first != nil
-                _ = try commit(rule: rule, dueDate: date, in: context)
-                if !existed { created += 1 }
+        for (rule, dates) in dueRules {
+            for date in dates {
+                if try commit(rule: rule, dueDate: date, accounts: accounts, candidates: &candidates, in: context).created {
+                    created += 1
+                }
             }
         }
         return created

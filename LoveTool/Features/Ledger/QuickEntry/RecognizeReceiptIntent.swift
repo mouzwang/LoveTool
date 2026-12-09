@@ -40,15 +40,16 @@ struct RecognizeReceiptIntent: AppIntent {
             throw QuickReceiptIntentError("未收到有效的屏幕截图")
         }
 
+        async let recognition = ReceiptParser.shared.parse(image: uiImage)
+        let context = DatabaseProvider.mainContext
+        _ = ActiveLedgerManager.shared.resolveActiveLedger(in: context)
         let parsed: ParsedReceipt
         do {
-            parsed = try await ReceiptParser.shared.parse(image: uiImage)
+            parsed = try await recognition
         } catch {
             throw QuickReceiptIntentError("截图识别失败：\(error.localizedDescription)")
         }
 
-        let context = DatabaseProvider.mainContext
-        _ = ActiveLedgerManager.shared.resolveActiveLedger(in: context)
         QuickReceiptPromptStore.snapshot = QuickReceiptPromptSnapshot(
             candidates: parsed.amountCandidates,
             paymentMethod: parsed.rawPaymentMethod,
@@ -74,7 +75,7 @@ struct RecognizeReceiptIntent: AppIntent {
         guard !accountOptions.isEmpty else { throw QuickReceiptIntentError("当前没有可用账户，请先创建账户") }
         let chosenAccount = try await $accountChoice.requestValue("选择本笔付款账户")
         guard let accountID = accountOptions.first(where: { $0.title == chosenAccount })?.id,
-              let account = (try? context.fetch(FetchDescriptor<Account>()))?.first(where: { $0.id == accountID }),
+              let account = QuickReceiptChoices.account(id: accountID, in: context),
               let ledger = account.ledger else {
             throw QuickReceiptIntentError("所选账户已不可用，请重新运行快捷指令")
         }
@@ -86,7 +87,7 @@ struct RecognizeReceiptIntent: AppIntent {
         guard !categoryOptions.isEmpty else { throw QuickReceiptIntentError("该账户所属账本没有支出分类") }
         let chosenCategory = try await $categoryChoice.requestValue("选择消费分类")
         guard let categoryID = categoryOptions.first(where: { $0.title == chosenCategory })?.id,
-              let category = (try? context.fetch(FetchDescriptor<LedgerCategory>()))?.first(where: { $0.id == categoryID }) else {
+              let category = QuickReceiptChoices.category(id: categoryID, in: context) else {
             throw QuickReceiptIntentError("所选分类已不可用，请重新运行快捷指令")
         }
 

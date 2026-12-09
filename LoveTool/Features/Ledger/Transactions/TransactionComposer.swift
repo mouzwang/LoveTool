@@ -104,6 +104,7 @@ struct TransactionCategoryIconView: View {
     var body: some View {
         Group {
             if kind == .expense || kind == .income {
+                let icon = self.icon
                 CategoryIconView(assetName: icon.assetName, systemSymbol: icon.systemSymbol, renderingMode: .template)
                     .font(.system(size: 28))
                     .foregroundStyle(kind == .expense ? AppTheme.expense : AppTheme.income)
@@ -633,26 +634,27 @@ enum CategorySymbolResolver {
         fallbackSymbol(for: clean(name), storedSymbol: storedSymbol, kind: kind)
     }
 
+    private static let knownSymbols: [String: String] = [
+        "餐饮": "takeoutbag.and.cup.and.straw", "购物": "cart", "服饰": "tshirt",
+        "日用": "basket", "数码": "iphone", "美妆": "comb",
+        "护肤": "water.waves", "应用软件": "app.badge", "住房": "house",
+        "交通": "car", "汽车": "car.side", "娱乐": "gamecontroller", "医疗": "cross.case",
+        "通讯": "phone", "学习": "books.vertical", "办公": "printer",
+        "运动": "figure.run", "社交": "person.2", "人情": "person.2.fill",
+        "育儿": "figure.and.child.holdinghands", "宠物": "pawprint", "旅行": "suitcase.rolling",
+        "度假": "beach.umbrella", "烟酒": "wineglass", "彩票": "ticket",
+        "食品酒水": "fork.knife", "视频酒水": "fork.knife", "人情费用": "person.2.fill", "金融保险": "shield.lefthalf.filled",
+        "行车交通": "car.side", "休闲娱乐": "gamecontroller", "购物消费": "cart",
+        "居家生活": "house", "医疗教育": "cross.case", "交流通讯": "phone",
+        "出差旅游": "airplane", "筹备婚礼": "heart.fill", "其他杂项": "ellipsis.circle",
+        "其他": "ellipsis.circle", "工资": "banknote", "奖金": "gift", "加班": "clock.badge.checkmark",
+        "福利": "giftcard", "公积金": "house.and.flag", "红包": "envelope.fill",
+        "兼职": "briefcase", "副业": "laptopcomputer", "退税": "arrow.uturn.backward.circle",
+        "投资": "chart.line.uptrend.xyaxis", "意外收入": "sparkles", "其他收入": "plus.circle",
+        "职业收入": "briefcase.fill", "人情收礼": "gift.fill"
+    ]
+
     private static func fallbackSymbol(for name: String, storedSymbol: String, kind: EntryKind) -> String {
-        let knownSymbols: [String: String] = [
-            "餐饮": "takeoutbag.and.cup.and.straw", "购物": "cart", "服饰": "tshirt",
-            "日用": "basket", "数码": "iphone", "美妆": "comb",
-            "护肤": "water.waves", "应用软件": "app.badge", "住房": "house",
-            "交通": "car", "汽车": "car.side", "娱乐": "gamecontroller", "医疗": "cross.case",
-            "通讯": "phone", "学习": "books.vertical", "办公": "printer",
-            "运动": "figure.run", "社交": "person.2", "人情": "person.2.fill",
-            "育儿": "figure.and.child.holdinghands", "宠物": "pawprint", "旅行": "suitcase.rolling",
-            "度假": "beach.umbrella", "烟酒": "wineglass", "彩票": "ticket",
-            "食品酒水": "fork.knife", "视频酒水": "fork.knife", "人情费用": "person.2.fill", "金融保险": "shield.lefthalf.filled",
-            "行车交通": "car.side", "休闲娱乐": "gamecontroller", "购物消费": "cart",
-            "居家生活": "house", "医疗教育": "cross.case", "交流通讯": "phone",
-            "出差旅游": "airplane", "筹备婚礼": "heart.fill", "其他杂项": "ellipsis.circle",
-            "其他": "ellipsis.circle", "工资": "banknote", "奖金": "gift", "加班": "clock.badge.checkmark",
-            "福利": "giftcard", "公积金": "house.and.flag", "红包": "envelope.fill",
-            "兼职": "briefcase", "副业": "laptopcomputer", "退税": "arrow.uturn.backward.circle",
-            "投资": "chart.line.uptrend.xyaxis", "意外收入": "sparkles", "其他收入": "plus.circle",
-            "职业收入": "briefcase.fill", "人情收礼": "gift.fill"
-        ]
         if let mapped = knownSymbols[name], !mapped.isEmpty { return mapped }
         if !storedSymbol.isEmpty { return storedSymbol }
         return kind == .income ? "arrow.down.circle" : "receipt"
@@ -675,6 +677,8 @@ final class TransactionCatalog {
     private var displaySymbols: [String] = []
 
     func refresh(from context: ModelContext) {
+        let trace = PerformanceTrace.begin("CatalogRefresh")
+        defer { trace.end() }
         let ledgerModels = (try? context.fetch(FetchDescriptor<Ledger>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
         let accountModels = (try? context.fetch(FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
         let categoryModels = (try? context.fetch(FetchDescriptor<LedgerCategory>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
@@ -725,6 +729,28 @@ final class TransactionCatalog {
         rebuildIndexes(from: snapshots)
         displaySymbols = Array(Set(snapshots.map(\.displaySymbol)))
         isReady = true
+    }
+
+    func refreshAccountBalances(affectedIDs: Set<UUID>, in context: ModelContext) {
+        guard !affectedIDs.isEmpty else { return }
+        let ids = Array(affectedIDs)
+        let descriptor = FetchDescriptor<Account>(predicate: #Predicate { ids.contains($0.id) })
+        guard let updated = try? context.fetch(descriptor) else { return }
+        let balances = Dictionary(uniqueKeysWithValues: updated.map {
+            ($0.id, $0.currentBalanceMinor ?? $0.openingBalanceMinor)
+        })
+        var next = accounts
+        var changed = false
+        for (index, account) in accounts.enumerated() {
+            guard let balance = balances[account.id], balance != account.balanceMinor else { continue }
+            next[index] = TransactionAccountSnapshot(
+                id: account.id, name: account.name, typeName: account.typeName, systemSymbol: account.systemSymbol,
+                colorHex: account.colorHex, currencyCode: account.currencyCode, balanceMinor: balance,
+                isArchived: account.isArchived, isSelectable: account.isSelectable, ledgerID: account.ledgerID
+            )
+            changed = true
+        }
+        if changed { accounts = next }
     }
 
     func prewarmSymbols() {
