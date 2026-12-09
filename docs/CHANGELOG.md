@@ -49,7 +49,12 @@
   * UI 测试：54 项中 **10 项失败**。已在 `main`（`1caf3e7`，独立 worktree）用同样条件（先 `simctl erase` 清模拟器）复现，**确认全部为既有失败，与本次重构无关**：`MemoryAtlasUITests/test00DraggingKeepsLabelOffsetsAndGlobeRemainsResponsive`、`MemoryDeviceUITests/test01PhysicalGlobeGesturesViewPersistenceAndPerformance`、`MemoryUITests/{test02SameCityGroupsGesturesTabPreservationAndReset,test05DateAndStoryForm}`、`GrowthUITests/{testExperienceChatCitationReviewAndRelaunch,testNetworkErrorRetryAndLongTextLayout}`、`GrowthShortcutDeviceUITests/testHeadlessShortcutWithSyntheticExperience`、`QuickEntryUITests/{testInstalledShortcutStartsInteractiveFlow,testInstalledShortcutCancelDoesNotRecord,testQuickEntrySheetZeroAmountRecord}`。成因主要是模拟器环境依赖（真实系统快捷指令导入、Metal 地球手势精度、日期选择器定位）。**这些既有失败尚未修复**，按 `AGENTS.md` 第 2 条第 4 款记录在案，未算作通过。
   * 新快捷指令：`QuickEntryUITests/testDefaultLedgerSettingAndBundledShortcutShare`（验证包内 `.shortcut` 可经分享面板导入系统快捷指令）在清空模拟器后**单独运行通过**。
   * launchd：新任务 `com.yusir.lovetool.auto-resign` 已加载并指向新路径，加载时运行一次退出码 0，日志记录 `Signing remains valid until 2026-12-15 23:24:45; no renewal needed.`；`--status` 正确读出迁移后的状态。
-* **待用户手动完成**：GitHub 仓库改名 `MeowLedger` → `LoveTool`；新 Bundle ID 首次安装需在 iPhone「设置 → 通用 → VPN 与设备管理」重新信任证书；手机上的旧 app 可自行卸载；随手记导出数据后交由 AI 导入。
+* **收尾（2026-12-09 晚）**：
+  1. GitHub 仓库已改名 `MeowLedger` → `LoveTool`，本地 `origin` 已更新为 `git@github.com:mouzwang/LoveTool.git` 并验证可达；`refactor/lovetool` 分支（7 个提交）已推送，PR 入口 `https://github.com/mouzwang/LoveTool/pull/new/refactor/lovetool`。**尚未合并到 `main`**——合并前建议先在真机确认新 app 可装可用。
+  2. 新 Bundle ID 首次安装需在 iPhone「设置 → 通用 → VPN 与设备管理」重新信任证书；手机上的旧 app 可自行卸载。
+  3. 旧目录 `ni/outputs/icost-native`（2.2G）**保留**：新 launchd 任务已指向新路径并跑通，但目标 iPhone 当时不可达（`unavailable`），真机续签未实测，故按用户决定暂不删除。
+  4. `ni/work/`（5.4G，含 10+ 份真实账本数据库备份）已按用户确认删除，释放 5.4G 磁盘。
+  5. 随手记导出数据后交由 AI 导入。
 
 ---
 
