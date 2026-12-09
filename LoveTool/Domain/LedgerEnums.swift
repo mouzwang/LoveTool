@@ -83,7 +83,7 @@ enum AccountGroup: String, Codable, CaseIterable, Identifiable {
 }
 
 enum AccountGroupStore {
-    private static let defaultsKey = "icost.account-group-values.v1"
+    private static let defaultsKey = "lovetool.account-group-values.v1"
     private static let cacheLock = NSLock()
     private static var cachedStandardValues: [String: String]?
 

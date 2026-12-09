@@ -10,8 +10,8 @@ struct BonjourPeer: Identifiable, Hashable {
 }
 
 enum BonjourSync {
-    static let serviceType = "_ledgerreplica._tcp"
-    static let networkQueue = DispatchQueue(label: "ledgerreplica.sync.network", qos: .utility)
+    static let serviceType = "_lovetool._tcp"
+    static let networkQueue = DispatchQueue(label: "lovetool.sync.network", qos: .utility)
 
     static func tcpParameters() -> NWParameters {
         let parameters = NWParameters.tcp

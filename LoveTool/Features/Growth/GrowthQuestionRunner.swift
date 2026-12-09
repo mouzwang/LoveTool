@@ -84,7 +84,7 @@ struct GrowthAnswer {
     var conversationID: UUID?
     var revision = 0
     func open(_ url: URL) {
-        guard url.scheme == "ledgerreplica", url.host == "growth",
+        guard url.scheme == "lovetool", url.host == "growth",
               let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "conversation" })?.value,
               let id = UUID(uuidString: value) else { return }
         conversationID = id; revision += 1

@@ -9,10 +9,10 @@ parser.add_argument('--team', required=True)
 parser.add_argument('--device', required=True)
 parser.add_argument('--min-expiry-epoch', type=int, default=0)
 args = parser.parse_args()
-group = 'group.com.yusir.ledgerreplica.growth'
+group = 'group.com.yusir.lovetool'
 app = Path(args.app)
 try:
-    for bundle, identifier in [(app, 'com.yusir.ledgerreplica'), (app / 'PlugIns/GrowthWidget.appex', 'com.yusir.ledgerreplica.growthwidget')]:
+    for bundle, identifier in [(app, 'com.yusir.lovetool'), (app / 'PlugIns/LoveToolWidget.appex', 'com.yusir.lovetool.widget')]:
         info = plistlib.loads((bundle / 'Info.plist').read_bytes())
         assert info['CFBundleIdentifier'] == identifier, 'Bundle ID mismatch'
         profile = plistlib.loads(subprocess.check_output(['security', 'cms', '-D', '-i', str(bundle / 'embedded.mobileprovision')], stderr=subprocess.DEVNULL))

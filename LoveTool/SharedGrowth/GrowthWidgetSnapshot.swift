@@ -8,12 +8,12 @@ struct GrowthWidgetSnapshot: Codable, Equatable {
     var points: [String]
     var needsClarification: Bool
     var updatedAt: Date
-    var deepLink: URL { URL(string: "ledgerreplica://growth?conversation=\(conversationID.uuidString)")! }
+    var deepLink: URL { URL(string: "lovetool://growth?conversation=\(conversationID.uuidString)")! }
 }
 
 /// Only display snapshots cross into the extension; database and credentials stay in the app.
 final class GrowthWidgetSnapshotStore {
-    static let groupID = "group.com.yusir.ledgerreplica.growth"
+    static let groupID = "group.com.yusir.lovetool"
     static let kind = "GrowthAdviceWidget"
     static let shortcutName = "问问过去的我"
     static var voiceURL: URL {

@@ -153,8 +153,8 @@ enum SyncJSON {
 }
 
 enum LocalDeviceIdentity {
-    private static let idKey = "ledgerreplica.sync.device-id"
-    private static let nameKey = "ledgerreplica.sync.device-name"
+    private static let idKey = "lovetool.sync.device-id"
+    private static let nameKey = "lovetool.sync.device-name"
 
     static var id: UUID {
         if let raw = UserDefaults.standard.string(forKey: idKey), let value = UUID(uuidString: raw) {

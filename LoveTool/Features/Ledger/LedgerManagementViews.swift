@@ -162,7 +162,7 @@ private struct LedgerSwitcherCard: View {
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(.primary)
 
-                        if ledger.sourceIdentifier == "icost:default" || ledger.name == "默认账本" {
+                        if ledger.sourceIdentifier == "lovetool:default" || ledger.name == "默认账本" {
                             Text("默认")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(AppTheme.secondaryText)

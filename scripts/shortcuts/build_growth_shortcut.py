@@ -12,7 +12,7 @@ def output(action, name):
 def text_output(action, name):
     return {'WFSerializationType': 'WFTextTokenString', 'Value': {'string': '\ufffc', 'attachmentsByRange': {'{0, 1}': output(action, name)['Value']}}}
 def intent(name, **parameters):
-    return action('com.yusir.ledgerreplica.' + name, AppIntentDescriptor={'TeamIdentifier': 'KXXSZPWFTF', 'BundleIdentifier': 'com.yusir.ledgerreplica', 'AppIntentIdentifier': name, 'Name': '爱情工具箱'}, **parameters)
+    return action('com.yusir.lovetool.' + name, AppIntentDescriptor={'TeamIdentifier': 'KXXSZPWFTF', 'BundleIdentifier': 'com.yusir.lovetool', 'AppIntentIdentifier': name, 'Name': '爱情工具箱'}, **parameters)
 
 dictation = action('is.workflow.actions.dictatetext', WFDictateTextLanguage='zh-CN', WFDictateTextStopListening='On Tap')
 confirmation = action('is.workflow.actions.ask', WFAskActionPrompt='确认问题（可修改；取消不会发送）', WFAskActionDefaultAnswer=text_output(dictation, 'Dictated Text'), WFInputType='Text')

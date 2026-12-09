@@ -3,7 +3,7 @@ import Foundation
 import SwiftData
 
 enum QuickEntryPreferences {
-    private static let defaultLedgerKey = "icost.quick-entry.default-ledger-id"
+    private static let defaultLedgerKey = "lovetool.quick-entry.default-ledger-id"
 
     static var defaultLedgerID: UUID? {
         get { UserDefaults.standard.string(forKey: defaultLedgerKey).flatMap(UUID.init(uuidString:)) }
@@ -29,7 +29,7 @@ struct QuickReceiptPromptSnapshot: Codable {
 }
 
 enum QuickReceiptPromptStore {
-    private static let key = "icost.quick-entry.pending-receipt"
+    private static let key = "lovetool.quick-entry.pending-receipt"
 
     static var snapshot: QuickReceiptPromptSnapshot? {
         get {

@@ -5,7 +5,7 @@ import SwiftData
 @MainActor
 @Observable
 final class SyncEngine {
-    private static let backfillCompletionKey = "icost.change-journal-backfill.v2"
+    private static let backfillCompletionKey = "lovetool.change-journal-backfill.v2"
     private(set) var statusText = "未连接"
     private(set) var pendingPIN: String?
     private(set) var discoveredPeers: [BonjourPeer] = []
@@ -441,7 +441,7 @@ enum PairingKey {
     }
 
     static func transportKey(pin: String) -> Data {
-        Data(SHA256.hash(data: Data("ledgerreplica.psk.\(pin)".utf8)))
+        Data(SHA256.hash(data: Data("lovetool.psk.\(pin)".utf8)))
     }
 }
 

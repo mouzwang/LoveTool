@@ -29,7 +29,7 @@ targets:
     entitlements:
       path: LoveTool/LoveTool.entitlements
       properties:
-        com.apple.security.application-groups: [group.com.yusir.ledgerreplica.growth]
+        com.apple.security.application-groups: [group.com.yusir.lovetool]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yusir.lovetool
@@ -92,7 +92,7 @@ targets:
     entitlements:
       path: LoveToolWidget/LoveToolWidget.entitlements
       properties:
-        com.apple.security.application-groups: [group.com.yusir.ledgerreplica.growth]
+        com.apple.security.application-groups: [group.com.yusir.lovetool]
     info:
       path: LoveToolWidget/Info.plist
       properties:

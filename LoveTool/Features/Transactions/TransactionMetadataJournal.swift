@@ -16,7 +16,7 @@ enum TransactionMetadataJournal {
 
     private static let lock = NSRecursiveLock()
     private static var committedCache: [UUID: Record] = [:]
-    private static let logger = Logger(subsystem: "com.yusir.ledgerreplica", category: "MetadataJournal")
+    private static let logger = Logger(subsystem: "com.yusir.lovetool", category: "MetadataJournal")
 
     static func prepare(entryID: UUID, expectedUpdatedAt: Date?, metadata: TransactionMetadata?) throws -> Record {
         lock.lock()

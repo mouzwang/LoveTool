@@ -7,7 +7,7 @@ struct GrowthQuickResult: Codable {
     var needsClarification: Bool
     var failure: String?
     var text: String { failure ?? (points.isEmpty ? "回答已保存，请查看完整回答。" : points.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")) }
-    var url: URL { URL(string: "ledgerreplica://growth?conversation=\(conversationID.uuidString)")! }
+    var url: URL { URL(string: "lovetool://growth?conversation=\(conversationID.uuidString)")! }
 }
 
 enum GrowthQuickFailure: LocalizedError {

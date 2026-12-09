@@ -57,7 +57,7 @@ struct LoveToolApp: App {
     }
 
     private static func resetPersistentStoreForUITesting() throws {
-        UserDefaults.standard.removeObject(forKey: "icost.change-journal-backfill.v2")
+        UserDefaults.standard.removeObject(forKey: "lovetool.change-journal-backfill.v2")
         QuickEntryPreferences.defaultLedgerID = nil
         QuickReceiptPromptStore.snapshot = nil
         AccountGroupStore.invalidateCache()
@@ -137,7 +137,7 @@ struct LoveToolApp: App {
                 }
                 .onOpenURL { url in
                     print("DEBUG_QUICK_ENTRY: onOpenURL called with \(url.absoluteString), scheme: \(url.scheme ?? "nil"), host: \(url.host ?? "nil")")
-                    guard url.scheme == "ledgerreplica" else { return }
+                    guard url.scheme == "lovetool" else { return }
                     if url.host == "growth" { GrowthRoute.shared.open(url) }
                     if url.host == "quick-entry" {
                         print("DEBUG_QUICK_ENTRY: triggering quickEntryRouter")
@@ -151,7 +151,7 @@ struct LoveToolApp: App {
 
 enum PerformanceTrace {
     private static let log = OSLog(
-        subsystem: Bundle.main.bundleIdentifier ?? "com.yusir.ledgerreplica",
+        subsystem: Bundle.main.bundleIdentifier ?? "com.yusir.lovetool",
         category: .pointsOfInterest
     )
     private static let lock = NSLock()

@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 enum LedgerCategorySeeder {
     static func seedDefaultCategories(for ledger: Ledger, in context: ModelContext) {
-        let isDefaultLedger = ledger.sourceIdentifier == "icost:default" || ledger.name == "默认账本"
+        let isDefaultLedger = ledger.sourceIdentifier == "lovetool:default" || ledger.name == "默认账本"
         let ledgerSuffix = isDefaultLedger ? "" : ":\(ledger.id.uuidString.prefix(8))"
 
         let expenseCategories = [
@@ -117,7 +117,7 @@ enum LedgerCloneScope: String, CaseIterable, Identifiable {
 final class ActiveLedgerManager {
     static let shared = ActiveLedgerManager()
 
-    private let storageKey = "icost.active-ledger-id"
+    private let storageKey = "lovetool.active-ledger-id"
 
     private var cachedLedger: Ledger?
 
@@ -170,7 +170,7 @@ final class ActiveLedgerManager {
 
         // 兜底创建默认账本
         let defaultLedger = Ledger(
-            sourceIdentifier: "icost:default",
+            sourceIdentifier: "lovetool:default",
             name: "默认账本",
             currencyCode: "CNY"
         )
@@ -479,6 +479,6 @@ enum LedgerDeletionError: LocalizedError, Equatable {
 
 extension Ledger {
     var isDefault: Bool {
-        sourceIdentifier == "icost:default" || name == "默认账本"
+        sourceIdentifier == "lovetool:default" || name == "默认账本"
     }
 }

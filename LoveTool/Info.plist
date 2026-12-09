@@ -8,7 +8,7 @@
 	<true/>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_ledgerreplica._tcp</string>
+		<string>_lovetool._tcp</string>
 	</array>
 	<key>CFBundleDisplayName</key>
 	<string>爱情工具箱</string>
@@ -18,10 +18,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.yusir.ledgerreplica</string>
+			<string>com.yusir.lovetool</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>ledgerreplica</string>
+				<string>lovetool</string>
 			</array>
 		</dict>
 	</array>
@@ -29,7 +29,7 @@
 	<array>
 		<dict>
 			<key>UIApplicationShortcutItemType</key>
-			<string>com.yusir.ledgerreplica.quick-entry</string>
+			<string>com.yusir.lovetool.quick-entry</string>
 			<key>UIApplicationShortcutItemTitle</key>
 			<string>快速记一笔</string>
 			<key>UIApplicationShortcutItemIconType</key>

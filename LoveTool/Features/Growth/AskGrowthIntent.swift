@@ -52,7 +52,7 @@ struct OpenLatestGrowthAnswerIntent: AppIntent {
         let id = requestID.flatMap(UUID.init(uuidString:)).flatMap { service.quickQuestions.conversationID(for: $0) }
             ?? (requestID == nil ? service.quickQuestions.lastConversationID : nil)
         guard let id else { throw GrowthIntentError("这条历史回答不存在或已删除。") }
-        GrowthRoute.shared.open(URL(string: "ledgerreplica://growth?conversation=\(id.uuidString)")!)
+        GrowthRoute.shared.open(URL(string: "lovetool://growth?conversation=\(id.uuidString)")!)
         return .result()
     }
 }

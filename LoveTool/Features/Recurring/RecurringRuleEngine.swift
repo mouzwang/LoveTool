@@ -342,7 +342,7 @@ final class RecurringRuleEngine {
     @MainActor
     static func repairLegacyManualCursors(rules: [RecurringRule], in context: ModelContext, defaults: UserDefaults = .standard) throws {
         for rule in rules where !rule.isAutoCommit {
-            let key = "icost.recurring-manual-cursor.v1.\(rule.id.uuidString)"
+            let key = "lovetool.recurring-manual-cursor.v1.\(rule.id.uuidString)"
             guard !defaults.bool(forKey: key) else { continue }
             if let cursor = rule.lastExecutedAt {
                 let idPrefix = "recurring:\(rule.id.uuidString):"
