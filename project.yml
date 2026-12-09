@@ -84,7 +84,7 @@ targets:
     sources:
       - path: LoveToolWidget
       - path: LoveTool/SharedGrowth
-      - path: LoveTool/DesignSystem/AppTheme.swift
+      - path: LoveTool/Core/Theme/AppTheme.swift
     attributes:
       SystemCapabilities:
         com.apple.ApplicationGroups.iOS:

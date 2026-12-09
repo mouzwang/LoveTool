@@ -1,14 +1,12 @@
 import SwiftUI
 
-private enum ToolboxTool: String, CaseIterable { case ledger = "记账", memories = "回忆", growth = "改进自己"
-    var symbol: String { switch self { case .ledger: return "book.closed.fill"; case .memories: return "globe.asia.australia.fill"; case .growth: return "leaf.fill" } }
-    var subtitle: String { switch self { case .ledger: return "把每一天的生活，认真记下来"; case .memories: return "收藏一起走过的地方和时光"; case .growth: return "从过去的经历，找到向前的方法" } }
-    var tint: Color { switch self { case .ledger: return AppTheme.blue; case .memories: return AppTheme.memoryGold; case .growth: return AppTheme.expense } }
-}
-
+/// 工具箱首页：渲染 ``ToolRegistry/all``，自身不硬编码任何工具。
+///
+/// 工具切换用「首页 → 工具」两态加左滑返回，没有系统导航栈，
+/// 因为记账工具内部自带底部 TabBar 和浮动按钮，再套一层 NavigationStack 会挤压布局。
 struct RootView: View {
-    @State private var selected: ToolboxTool?
-    @State private var loaded = Set<ToolboxTool>()
+    @State private var selected: AnyToolboxTool?
+    @State private var loaded = Set<String>()
     @Environment(QuickEntryRouter.self) private var quickRouter
     @State private var recurringRouter = RecurringNotificationRouter.shared
     @State private var growthRoute = GrowthRoute.shared
@@ -25,26 +23,20 @@ struct RootView: View {
                     .allowsHitTesting(selected == nil)
                     .accessibilityHidden(selected != nil)
 
-                ForEach(ToolboxTool.allCases, id: \.self) { tool in
-                    if loaded.contains(tool) {
-                        Group {
-                            switch tool {
-                            case .ledger: LedgerToolView()
-                            case .memories: MemoriesRootView(isActive: selected == .memories)
-                            case .growth: GrowthRootView()
+                ForEach(ToolRegistry.all) { tool in
+                    if loaded.contains(tool.id) {
+                        tool.view(isActive: selected?.id == tool.id)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .environment(\.colorScheme, tool.prefersDarkAppearance ? .dark : .light)
+                            .zIndex(selected?.id == tool.id ? 1 : 0)
+                            .offset(x: selected?.id == tool.id ? dragOffset : 0)
+                            .shadow(color: Color.black.opacity(selected?.id == tool.id && dragOffset > 0 ? 0.18 : 0), radius: 12, x: -6, y: 0)
+                            .opacity(selected?.id == tool.id ? 1 : 0)
+                            .allowsHitTesting(selected?.id == tool.id)
+                            .accessibilityHidden(selected?.id != tool.id)
+                            .accessibilityAction(named: Text("返回工具箱")) {
+                                withAnimation(.easeOut(duration: 0.22)) { selected = nil }
                             }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .environment(\.colorScheme, tool == .memories ? .dark : .light)
-                        .zIndex(selected == tool ? 1 : 0)
-                        .offset(x: selected == tool ? dragOffset : 0)
-                        .shadow(color: Color.black.opacity(selected == tool && dragOffset > 0 ? 0.18 : 0), radius: 12, x: -6, y: 0)
-                        .opacity(selected == tool ? 1 : 0)
-                        .allowsHitTesting(selected == tool)
-                        .accessibilityHidden(selected != tool)
-                        .accessibilityAction(named: Text("返回工具箱")) {
-                            withAnimation(.easeOut(duration: 0.22)) { selected = nil }
-                        }
                     }
                 }
 
@@ -67,7 +59,7 @@ struct RootView: View {
                 }
             }
             .background(AppTheme.canvas)
-            .preferredColorScheme(selected == .memories ? .dark : .light)
+            .preferredColorScheme(selected?.prefersDarkAppearance == true ? .dark : .light)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 12, coordinateSpace: .global)
                     .onChanged { value in
@@ -103,13 +95,14 @@ struct RootView: View {
                     }
             )
         }
-        .onChange(of: growthRoute.revision, initial: true) { _, _ in if growthRoute.conversationID != nil { open(.growth) } }
-        .onChange(of: quickRouter.showQuickEntry, initial: true) { _, show in if show { open(.ledger) } }
-        .onChange(of: recurringRouter.showsRules, initial: true) { _, show in if show { open(.ledger) } }
+        .onChange(of: growthRoute.revision, initial: true) { _, _ in if growthRoute.conversationID != nil { open(id: GrowthTool.id) } }
+        .onChange(of: quickRouter.showQuickEntry, initial: true) { _, show in if show { open(id: LedgerTool.id) } }
+        .onChange(of: recurringRouter.showsRules, initial: true) { _, show in if show { open(id: LedgerTool.id) } }
     }
 
-    private func open(_ tool: ToolboxTool) {
-        loaded.insert(tool)
+    private func open(id: String) {
+        guard let tool = ToolRegistry.tool(id: id) else { return }
+        loaded.insert(id)
         dragOffset = 0
         isDraggingBack = false
         selected = tool
@@ -123,15 +116,15 @@ struct RootView: View {
                     Text("爱情工具箱").font(.largeTitle.bold()).accessibilityIdentifier("toolbox_title")
                     Text("照顾生活，也照顾彼此和自己。").foregroundStyle(.secondary)
                 }.padding(.top, 30).padding(.bottom, 12)
-                ForEach(ToolboxTool.allCases, id: \.self) { tool in
-                    Button { open(tool) } label: {
+                ForEach(ToolRegistry.all) { tool in
+                    Button { open(id: tool.id) } label: {
                         HStack(spacing: 18) {
                             Image(systemName: tool.symbol).font(.title).foregroundStyle(tool.tint)
                                 .frame(width: 58, height: 64).background(tool.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
-                            VStack(alignment: .leading, spacing: 8) { Text(tool.rawValue).font(.title3.bold()).foregroundStyle(.primary); Text(tool.subtitle).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading) }
+                            VStack(alignment: .leading, spacing: 8) { Text(tool.title).font(.title3.bold()).foregroundStyle(.primary); Text(tool.subtitle).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading) }
                             Spacer(minLength: 0); Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
                         }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(.white, in: RoundedRectangle(cornerRadius: AppTheme.cardRadius))
-                    }.buttonStyle(.tactile).accessibilityLabel(tool.rawValue)
+                    }.buttonStyle(.tactile).accessibilityLabel(tool.title)
                 }
             }.padding(22)
         }
