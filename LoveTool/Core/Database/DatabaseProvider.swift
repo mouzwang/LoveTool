@@ -5,8 +5,6 @@ import SwiftData
 enum DatabaseProvider {
     static let sharedContainer: ModelContainer = {
         do {
-            // Legacy SQLite maintenance must finish before SwiftData opens/caches the store.
-            try PersistentStoreIntegrityRepair.runIfNeeded()
             let container = try ModelContainer(
                 for: Schema(versionedSchema: LedgerSchemaV4.self),
                 migrationPlan: LedgerMigrationPlan.self

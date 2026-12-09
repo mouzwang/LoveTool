@@ -234,8 +234,8 @@ private enum CategoryIconImageCache {
 }
 
 enum CategorySymbolResolver {
-    // 分类图标映射：由 work/category-icon-fix/build_map.py 从 iCost 原始迁移数据
-    // (icost-migration-v1.json) 与原 App Assets.car 素材自动生成，覆盖全部 219 个分类。
+    // 分类图标映射：覆盖全部 219 个分类的图标解析表。
+    // 素材本身来自早期从 iCost 迁移时导出的图标集（见 CategoryAssets/），属于历史遗留资产。
     private static let sourceAssetNames: [String: String] = [
         "0food": "餐饮", // expense 一级 餐饮
         "0shop": "shop_3", // expense 一级 购物

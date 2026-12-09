@@ -36,7 +36,7 @@ struct SettingsView: View {
                 .listRowBackground(Color.clear)
             }
             if let receipt = importReceipts.first {
-                Section(receipt.format.hasPrefix("suishouji") ? "随手记导入记录" : "iCost 数据迁移") {
+                Section("随手记导入记录") {
                     LabeledContent("状态", value: receipt.statusRaw == "withdrawn" ? "已撤回" : receipt.statusRaw == "complete" ? "校验通过" : "需要检查")
                     LabeledContent("账目", value: "\(receipt.importedEntryCount) 条")
                     LabeledContent("资金账户", value: "\(receipt.importedAccountCount) 个")

@@ -142,7 +142,7 @@ struct AccountTypeOption: Identifiable, Hashable {
         self.group = group
         self.systemSymbol = systemSymbol
         self.colorHex = colorHex
-        // Every first-level type uses the matching iCost icon. Bank-specific
+        // Every first-level type uses its matching bundled icon. Bank-specific
         // assets are still selected separately on the debit/credit card flow.
         self.brandAssetName = "account-type-\(id)"
         self.needsBankSelection = needsBankSelection

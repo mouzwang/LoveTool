@@ -19,9 +19,8 @@ final class BootstrapPrivacyTests: XCTestCase {
         let sourceID = source.id, destinationID = destination.id
         let ledgerAID = ledgerA.id, ledgerBID = ledgerB.id
         try context.save()
-        // Never inspect a developer's pending archive when exercising startup.
-        await AppBootstrapper.prepare(in: container, importPendingArchives: false)
-        await AppBootstrapper.prepare(in: container, importPendingArchives: false)
+        await AppBootstrapper.prepare(in: container)
+        await AppBootstrapper.prepare(in: container)
         let fresh = ModelContext(container)
         XCTAssertEqual(try fresh.fetchCount(FetchDescriptor<Ledger>()), 2)
         let accounts = try fresh.fetch(FetchDescriptor<Account>())
