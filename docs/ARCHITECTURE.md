@@ -1,69 +1,92 @@
-# 爱情工具箱 (LedgerReplica) 架构与功能模块规格说明书
+# 爱情工具箱 (LoveTool) 架构与功能模块规格说明书
 
-> **最后更新时间**：2026-10-06
-> **代码基线**：[`outputs/icost-native/LedgerReplica`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica) (Git: `main`)
+> **最后更新时间**：2026-12-09
+> **代码基线**：[`LoveTool/`](file:///Users/yusir/my_project/love-tool/LoveTool) (Git: `refactor/lovetool`)
 
 ---
 
 ## 一、 系统定位与技术栈
 
 ### 1.1 项目定位
-**爱情工具箱（LedgerReplica）** 是一款 Apple 原生生活工具 App，包含记账、回忆和改进自己。财务与个人素材保存在本机；记账保留双式核算与局域网同步，AI 记账及成长问答使用用户配置的在线模型，回忆地图使用 Apple 地图服务。
+**爱情工具箱（LoveTool）** 是一款 Apple 原生生活工具 App，包含记账、回忆和改进自己。财务与个人素材保存在本机；记账保留双式核算与局域网同步，AI 记账及成长问答使用用户配置的在线模型，回忆地图使用 Apple 地图服务。
 
 ### 1.2 核心技术栈
 * **目标平台**：iOS 17.0+ (iPhone / iPad)
 * **编程语言**：Swift 5.9+
-* **UI 框架**：SwiftUI 原生响应式架构，遵循 [`AppTheme.swift`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/DesignSystem/AppTheme.swift) 设计规范
-* **数据持久化**：财务 SwiftData（当前 Schema V4，迁移链 V2 → V3 → V4；由 [`LedgerMigrationPlan`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Data/LedgerSchema.swift) 管理）
+* **UI 框架**：SwiftUI 原生响应式架构，遵循 [`AppTheme.swift`](file:///Users/yusir/my_project/love-tool/LoveTool/Core/Theme/AppTheme.swift) 设计规范
+* **数据持久化**：财务 SwiftData（当前 Schema V4，迁移链 V2 → V3 → V4；由 [`LedgerMigrationPlan`](file:///Users/yusir/my_project/love-tool/LoveTool/Core/Database/LedgerSchema.swift) 管理）
 * **回忆存储与图形**：独立 SwiftData `MemorySchemaV1` / `MemoryMigrationPlan`，Application Support 照片目录；RealityKit 非 AR 地球 + Metal 大气着色器。财务 Schema 与迁移链保持不变。
 * **设备间通信**：Network.framework (Bonjour / NWBrowser / NWListener) 本地 P2P 增量同步
-* **工程构建管理**：XcodeGen ([`project.yml`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/project.yml))，支持秒级无污染生成 `.xcodeproj`
+* **工程构建管理**：XcodeGen ([`project.yml`](file:///Users/yusir/my_project/love-tool/project.yml))，支持秒级无污染生成 `.xcodeproj`
 
 
 ### 1.3 本地 Git 提交身份
-* 本个人仓库在 `outputs/icost-native/.git/config` 设置仓库级 `user.name=mouzwang`、`user.email=mouzwang@qq.com`，覆盖全局公司身份。全局 `~/.gitconfig` 保持公司 GitLab 使用的配置不变。
+* 本个人仓库在 `.git/config` 设置仓库级 `user.name=mouzwang`、`user.email=mouzwang@qq.com`，覆盖全局公司身份。全局 `~/.gitconfig` 保持公司 GitLab 使用的配置不变。
 * 该配置只影响本仓库后续提交，不改变历史提交作者，也不自动 commit 或 push；`.git/config` 不纳入版本管理，新克隆的工作目录需要单独设置并通过 `git config --show-origin --show-scope` 与 `git var GIT_AUTHOR_IDENT` 核验。
 
-* **2026-10-06 Git 交付范围**：语音快捷指令、中号成长组件、自动续签扩展校验、自动化测试及同步文档纳入本轮提交，目标远端为 `origin/main`（`mouzwang/MeowLedger`）。新提交使用仓库级个人身份；之前 `ab546e1` 随本轮推送，不重写其历史作者。交付检查包括文档镜像一致、差异检查、脚本语法和提交后远端 HEAD 比对。
+* **2026-10-06 Git 交付范围**：语音快捷指令、中号成长组件、自动续签扩展校验、自动化测试及同步文档纳入本轮提交，目标远端为 `origin/main`（`mouzwang/MeowLedger`，计划改名为 `LoveTool`）。新提交使用仓库级个人身份；之前 `ab546e1` 随本轮推送，不重写其历史作者。交付检查包括文档镜像一致、差异检查、脚本语法和提交后远端 HEAD 比对。
 
 ---
 
 ## 二、 目录结构与架构分层
 
 ```
-outputs/icost-native/LedgerReplica/
-├── App/                         # 应用程序入口与环境生命周期引导
-│   ├── LedgerReplicaApp.swift  # SwiftUI App 启动入口、ModelContainer 注入
-│   └── AppBootstrapper.swift   # 数据容器初始化、初始分类/账户种子数据加载
-├── Data/                        # 数据模型与持久化层
-│   ├── LedgerModels.swift      # SwiftData @Model 核心实体定义
-│   ├── DatabaseProvider.swift  # 修复前备份、容器建立与元数据日志恢复
-│   └── LedgerSchema.swift      # Schema 版本控制与显式迁移计划 (V2 -> V3 -> V4)
-├── Domain/                      # 核心业务领域逻辑与计算
-│   ├── LedgerEnums.swift       # 账户分类、交易类型、收支状态枚举
-│   ├── LedgerMath.swift        # 财务金额精确计算与四舍五入防溢出扩展
-│   └── LedgerScope.swift       # 普通流水与跨账本转账的统一账本可见范围
-├── DesignSystem/                # 视觉与交互基础设计系统
-│   └── AppTheme.swift          # 色彩规范、字体层级、卡片与圆角定义
-├── Features/                    # 业务功能模块
-│   ├── Root/                   # 工具箱首页、工具路由与记账 TabBar
-│   ├── Ledger/                 # 账本首页、日历流水、当月与全局搜索
-│   ├── Transactions/           # 记账录入器、金额键盘、交易编辑、元数据写前日志与详情
-│   ├── QuickEntry/             # 快捷记账：App Intent、截图 OCR、动态选项、半屏面板
-│   ├── Accounts/               # 资产首页、账户详情、账户创建与自定义排序
-│   ├── Statistics/             # 收支趋势、分类占比图表统计
-│   ├── AIAssistant/            # AI 智能助手、共享模型配置、自然语言转记账
-│   ├── Growth/                 # 独立成长经验库、摘要检索、引用对话与复盘
-│   ├── Memories/               # 全球城市回忆、独立照片存储、RealityKit 地球与城市标记
-│   ├── Recurring/              # 周期记账与定时规则引擎、无感回溯与系统本地通知
-│   └── Settings/               # 系统设置、局域网同步配对设置
-├── Migration/                   # 历史导入、撤回与一次性结构迁移
-│   ├── ICostMigrationImporter.swift
-│   ├── ImportWithdrawal.swift
-└── Sync/                        # 局域网 Bonjour P2P 同步引擎与变更日志
-    ├── SyncEngine.swift        # 同步状态机与调度
-    ├── ChangeJournal.swift     # 本地增量操作日志 (Insert/Update/Delete)
-    └── SyncApplier.swift       # 变更合并与冲突决议
+love-tool/
+├── LoveTool/                        # 主 app
+│   ├── App/                         # 应用程序入口与环境生命周期引导
+│   │   ├── LoveToolApp.swift        # SwiftUI App 启动入口、ModelContainer 注入
+│   │   └── AppBootstrapper.swift    # 数据容器初始化、默认账本与初始分类种子数据
+│   ├── Core/                        # 跨工具基础设施
+│   │   ├── Theme/AppTheme.swift     # 色彩规范、字体层级、卡片与圆角定义
+│   │   ├── Database/                # 数据模型与持久化层
+│   │   │   ├── LedgerModels.swift   # SwiftData @Model 核心实体定义
+│   │   │   ├── DatabaseProvider.swift # 容器建立与元数据日志恢复
+│   │   │   └── LedgerSchema.swift   # Schema 版本控制与显式迁移计划 (V2 -> V3 -> V4)
+│   │   └── ToolRegistry/            # 工具注册表：ToolboxTool 协议 + ToolRegistry
+│   ├── Domain/                      # 核心业务领域逻辑与计算
+│   │   ├── LedgerEnums.swift        # 账户分类、交易类型、收支状态枚举
+│   │   ├── LedgerMath.swift         # 财务金额精确计算与四舍五入防溢出扩展
+│   │   └── LedgerScope.swift        # 普通流水与跨账本转账的统一账本可见范围
+│   ├── Features/                    # 业务功能模块
+│   │   ├── Toolbox/                 # 工具箱首页：遍历注册表渲染，不硬编码工具
+│   │   ├── Ledger/                  # 记账工具
+│   │   │   ├── LedgerToolView.swift # 记账工具根容器与底部 TabBar
+│   │   │   ├── Accounts/            # 资产首页、账户详情、账户创建与自定义排序
+│   │   │   ├── Transactions/        # 记账录入器、金额键盘、交易编辑、元数据写前日志
+│   │   │   ├── Statistics/          # 收支趋势、分类占比图表统计
+│   │   │   ├── Recurring/           # 周期记账与定时规则引擎、系统本地通知
+│   │   │   ├── QuickEntry/          # 快捷记账：App Intent、截图 OCR、动态选项
+│   │   │   └── AIAssistant/         # AI 智能助手、共享模型配置、自然语言转记账
+│   │   ├── Memories/                # 全球城市回忆、独立照片存储、RealityKit 地球
+│   │   ├── Growth/                  # 独立成长经验库、摘要检索、引用对话与复盘
+│   │   └── Settings/                # 系统设置、局域网同步配对、随手记导入
+│   ├── Migration/                   # 外部数据导入与撤回
+│   │   ├── SuishoujiImporter.swift  # 随手记表格导入（唯一的外部数据入口）
+│   │   ├── ImportWithdrawal.swift   # 导入撤回保护
+│   │   └── XLSXReader.swift         # xlsx 解析
+│   ├── SharedGrowth/                # 主 app 与桌面组件共享的成长快照
+│   └── Sync/                        # 局域网 Bonjour P2P 同步引擎与变更日志
+│       ├── SyncEngine.swift         # 同步状态机与调度
+│       ├── ChangeJournal.swift      # 本地增量操作日志 (Insert/Update/Delete)
+│       └── SyncApplier.swift        # 变更合并与冲突决议
+├── LoveToolWidget/                  # 桌面组件（改进自己）
+├── LoveToolTests/  LoveToolUITests/  TestSupport/
+├── docs/  scripts/
+└── project.yml  AGENTS.md  README.md
+```
+
+工程根目录的 `scripts/` 提供开发与本机运维工具：
+
+```
+scripts/
+├── auto_resign.sh                  # Personal Team 到期检测、自动签名、真机覆盖安装与结果校验
+├── auto_resign.conf.example        # 机器相关配置模板（TEAM_ID / DEVICE_ID）；实际 conf 不入库
+├── install_auto_resign.sh          # 安装/查看/卸载 macOS LaunchAgent 后台检查任务
+├── build_memory_city_catalog.py    # 从 GeoNames 授权资料重建全球城市后备坐标资源
+├── verify_growth_signing.py        # 桌面组件签名、App Group 与有效期校验
+└── shortcuts/                      # 快捷指令生成器（.shortcut 是签名二进制，改标识后必须重新生成）
+    ├── build_growth_shortcut.py    # 问问过去的我 / 成长快捷验收
+    └── build_receipt_shortcut.py   # 双击自动记账
 ```
 
 工程根目录的 `scripts/` 提供开发与本机运维工具：
@@ -97,14 +120,14 @@ erDiagram
     LedgerEntry ||--o{ LedgerTag : labels
 ```
 
-1. **[`Ledger`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Data/LedgerModels.swift)**：账本顶层容器，隔离不同账本的数据。
-2. **[`Account`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Data/LedgerModels.swift)**：资金账户实体。
+1. **[`Ledger`](file:///Users/yusir/my_project/love-tool/LoveTool/Core/Database/LedgerModels.swift)**：账本顶层容器，隔离不同账本的数据。
+2. **[`Account`](file:///Users/yusir/my_project/love-tool/LoveTool/Core/Database/LedgerModels.swift)**：资金账户实体。
    - 属性：名称、分组（资金/信用/充值/理财/应收/应付）、余额、图标、货币、排序号 `sortOrder`。
    - 状态位：`isArchived`（归档隐藏）、`excludeFromTotal`（不计入总资产）、`noUsedToRecord`（记账时禁用）。
-3. **[`Category`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Data/LedgerModels.swift)**：二级树状分类体系，支持父子级联、SF Symbols 原生图标与内置品牌 Logo。
-4. **[`LedgerEntry`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Data/LedgerModels.swift)**：单笔交易业务实体，包含主金额、收支类型（支出/收入/转账/退款）、发生时间、备注、关联退款 ID、报销状态。
-5. **[`LedgerPosting`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Data/LedgerModels.swift)**：分录原子记录。一笔转账由两条分录组成（转出账户 `-amount`，转入账户 `+amount`），转账手续费单独生成支出分录，确保各账户余额严格受分录加总驱动。
-6. **[`RecurringRule`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Features/Recurring/RecurringModels.swift)**（Schema V4 新增）：周期记账规则实体，记录预定名称、金额、收支类型、分类、出入账户、执行周期（每天/每周/每月/每年）、执行时间（时:分）、起始与截止时间、上次执行时间戳（`lastExecutedAt`）、自动记账与系统日历通知开关。
+3. **[`Category`](file:///Users/yusir/my_project/love-tool/LoveTool/Core/Database/LedgerModels.swift)**：二级树状分类体系，支持父子级联、SF Symbols 原生图标与内置品牌 Logo。
+4. **[`LedgerEntry`](file:///Users/yusir/my_project/love-tool/LoveTool/Core/Database/LedgerModels.swift)**：单笔交易业务实体，包含主金额、收支类型（支出/收入/转账/退款）、发生时间、备注、关联退款 ID、报销状态。
+5. **[`LedgerPosting`](file:///Users/yusir/my_project/love-tool/LoveTool/Core/Database/LedgerModels.swift)**：分录原子记录。一笔转账由两条分录组成（转出账户 `-amount`，转入账户 `+amount`），转账手续费单独生成支出分录，确保各账户余额严格受分录加总驱动。
+6. **[`RecurringRule`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/Recurring/RecurringModels.swift)**（Schema V4 新增）：周期记账规则实体，记录预定名称、金额、收支类型、分类、出入账户、执行周期（每天/每周/每月/每年）、执行时间（时:分）、起始与截止时间、上次执行时间戳（`lastExecutedAt`）、自动记账与系统日历通知开关。
 
 ---
 
@@ -133,7 +156,7 @@ erDiagram
 * **多模式录入与 0 元记账**：
   - 支持支出（Expense）、收入（Income）、转账（Transfer）、关联退款（Refund）；
   - **零元金额流水支持**：放宽金额校验限制（`minorUnits >= 0`），原生支持保存 0 元交易（0元购、赠品打卡、无费转账）；转账在 0 元时自动健全分录匹配机制，确保转出转入账户分录均完整保留。
-* **内置 4×4 黄金大键位算式键盘 ([`TransactionEditorView.swift`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Features/Transactions/TransactionEditorView.swift))**：
+* **内置 4×4 黄金大键位算式键盘 ([`TransactionEditorView.swift`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/Transactions/TransactionEditorView.swift))**：
   - **黄金 4×4 经典对称排布**：单键宽度高达 88~98pt，全量按键（数字与运算符）统一采用高品质白底立体圆角气泡卡片，无常驻边框强调，依靠 `.tactile` 物理弹簧微动触感提供按压反馈；
   - **高频独立，低频合一**：高频加减运算符 `+` 和 `-` 独占实体按键（100% 单击直达）；低频乘除运算符采用 `× ÷` 二合一按键（单击乘法，再击无缝切除法）；
   - **编辑状态“即打即改”全量覆盖与一键清空**：
@@ -173,17 +196,17 @@ erDiagram
   - 在「调整余额」抽屉及「修改账户」页面中，对包含非零期初余额的账户显式透出「含期初余额 ¥xx.xx」，让用户直观掌握账户当前余额由“期初余额 + 历史流水累加”构成的财务本质；
   - **启动保护边界**：启动阶段只执行通用结构完整性和派生数据维护，不按特定账户名称修改期初余额或账本归属；个人一次性修复已移除。
 * **账户分组支持**：资金账户、信用账户、充值账户、理财账户、应收账户、应付账户。
-* **账户创建与类型选择 ([`AccountCreationFlowView.swift`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Features/Accounts/AccountCreationFlowView.swift))**：
+* **账户创建与类型选择 ([`AccountCreationFlowView.swift`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/Accounts/AccountCreationFlowView.swift))**：
   - 提供全量分组（资金/信用/充值/理财/应收/应付）与各账户类型的多级选择流，包含官方/品牌真实 Logo 图标；
   - 引入原生 `.searchable` 实时搜索框与 `NavigationLink(value:)` 原生栈式流转，支持在数十种账户类型中即打即搜并无感流转，彻底解决多层层级查找与键盘事件冲突；
   - 储蓄卡与信用卡支持进入银行二级选择流（常用银行置顶与 A-Z 索引）。
-* **账户修改与类型更换 ([`AccountsView.swift`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Features/Accounts/AccountsView.swift))**：
+* **账户修改与类型更换 ([`AccountsView.swift`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/Accounts/AccountsView.swift))**：
   - 修改账户时点击账户分类，统一复用 `AccountTypeSelectionSheet`，呈现与新增账户一致的高保真 Logo 图标与层级选择；
   - 选中新类型后自动更新账户分组 `group`、类别 `kind`、类型名 `typeName`、图标符号 `systemSymbol` 与主题色 `colorHex`，并为当前选中项提供对勾高亮，保存后实时同步资产大盘与流水详情。
-* **账户自定义排序 ([`AccountSortView.swift`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Features/Accounts/AccountSortView.swift))**：
+* **账户自定义排序 ([`AccountSortView.swift`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/Accounts/AccountSortView.swift))**：
   - 支持组内上下拖拽修改单账户在资产页的展示次序（持久化至 `sortOrder`）。
   - 支持分组间的层级次序调整（持久化至 `UserDefaults`）。
-* **账户流水高性能渲染、分层虚拟化与数据记忆化 ([`AccountsView.swift`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Features/Accounts/AccountsView.swift))**：
+* **账户流水高性能渲染、分层虚拟化与数据记忆化 ([`AccountsView.swift`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/Accounts/AccountsView.swift))**：
   - **消除嵌套 LazyVStack 布局颠簸**：外层 `AccountPostingsSection` 使用 `LazyVStack(spacing: 16)` 负责月度卡片级别的动态视口虚拟化，卡片内部展开流水使用确定高度的 `VStack(spacing: 0)`，彻底根除内嵌 Lazy 容器在滑动时内部子视图出入视口导致卡片高度动态抖动引发的父级频繁重排；
   - **侧滑操作视图惰性实例化（剪枝 75% 视图节点）**：`SwipeRevealRow`（`AppTheme.swift`）在静止闭合态（`offset == 0 && !isDragging`）时渲染纯占位 `Color.clear`，仅在左滑开始或展开态时才挂载复制/退款/删除等按键节点，单行常驻视图树节点减少 75% 以上；
   - **内存级 Item 记忆化缓存（Item Memoization）与高效静态日期格式化**：`AccountPostingsSection` 维护 `itemCache: [UUID: AccountPostingItem]`，向下滚动加载更早历史时，已加载流水项直接 O(1) 内存复用，杜绝了 SwiftData 关系（`posting.entry`、`postings`、`account`）以及 `TransactionMetadataStore` 的重复 Faulting 穿透；使用预编译静态 `AccountDateFormats`（`DateFormatter`）替代每次动态创建的 Foundation `Date.formatted()`；
@@ -195,7 +218,7 @@ erDiagram
   - **双击手机背板（Back Tap）**：设置页分享包内已签名的「双击自动记账.shortcut」，用户在系统界面确认添加并将其绑定至「轻点背面」。个人快捷指令不能由 App 静默安装。该快捷指令先调用系统截图操作，再将截图作为参数传入 `RecognizeReceiptIntent`，不依赖局域网地址；原有自动可用的 `AppShortcutsProvider` 动作继续保留。
   - **长按 App 图标 Home Screen Quick Actions**：`Info.plist` 中注册 `UIApplicationShortcutItems`，提供「快速记一笔」快捷入口。
   - **Siri 语音唤起**：通过 `AppShortcutsProvider`（`LedgerShortcuts`）注册 NLU 训练短语（"用喵喵记账快速记一笔"等），Siri 可直接触发。
-  - **URL Scheme 深链**：注册 `ledgerreplica://quick-entry`，供 Widget、快捷指令、其他 App 调用。
+  - **URL Scheme 深链**：注册 `lovetool://quick-entry`，供 Widget、快捷指令、其他 App 调用。
 * **QuickEntryRouter（路由控制器）**：`@Observable @MainActor` 单例，持有 `showQuickEntry` 布尔状态，所有触发通道统一汇聚到 `trigger()` → SwiftUI `.sheet` 绑定自动弹出面板。
 * **QuickEntrySheet（快捷记账面板）**：
   - 全屏 `.sheet` 弹出，顶部大字金额显示（实时跟随键盘输入变化），内置 4×4 自定义数字键盘（1-9/0/00/./C/delete/确认），无需调起系统键盘。
@@ -215,20 +238,20 @@ erDiagram
   - 会话在流式响应与工具执行期间，输入栏操作按键自适应切换为醒目的红色中止按键（`stop.circle.fill`）；
   - 点击立即取消底层 `Task` 并切断字节流读取，保留当前已生成的局部信息或友好展示「已停止生成」，杜绝用户误操作或冗长输出时的等待困扰。
 * **流式思考摘要与自动折叠（Thinking Process Streaming & Auto-collapse）**：
-  - [`AILLMClient.swift`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Features/AIAssistant/AILLMClient.swift) 深度支持现代推理模型（DeepSeek-R1、硅基流动等）的 `reasoning_content`/`reasoning` 字段及 `<think>...</think>` 标签；
+  - [`AILLMClient.swift`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/AIAssistant/AILLMClient.swift) 深度支持现代推理模型（DeepSeek-R1、硅基流动等）的 `reasoning_content`/`reasoning` 字段及 `<think>...</think>` 标签；
   - 思考阶段实时流式呈现意向摘要（如「正在分析交易要素…」），不冗余铺陈数百行复杂思维链；
   - 正文或交易卡片生成时，思考卡片平滑自动折叠为紧凑胶囊（「已完成思考 ▾」），兼顾极简视觉体验与按需可展开查验。
 * **内存驻留多会话管理（In-Memory Multi-Session）**：
-  - 引入 [`AIAssistantConversationManager.swift`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Features/AIAssistant/AIAssistantConversationManager.swift)，统一维护本次生命周期内的会话池；
+  - 引入 [`AIAssistantConversationManager.swift`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/AIAssistant/AIAssistantConversationManager.swift)，统一维护本次生命周期内的会话池；
   - 严格内存驻留，不持久化到磁盘与数据库，App 杀进程即销毁；
   - 导航栏左侧常驻会话菜单（`ai-history-menu`），支持一键「新建会话」、在多条历史对话之间穿梭切换（保留各会话独立上下文与卡片）以及「删除当前会话」；
   - 用户首条记账指令将自动提取前 14 字符作为该对话标题。
 * **智能 Tool-Calling 与备注主动提炼**：
-  - LLM 结构化输出后，通过 [`AILedgerToolExecutor.swift`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Features/AIAssistant/AILedgerToolExecutor.swift) 自动调用原生数据层完成记账并返回确认卡片；
+  - LLM 结构化输出后，通过 [`AILedgerToolExecutor.swift`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/AIAssistant/AILedgerToolExecutor.swift) 自动调用原生数据层完成记账并返回确认卡片；
   - **备注主动提炼规则**：在工具参数约束与 System Prompt 中深度固化「备注提炼原则」，用户提及具体生活场景（如“今天花费的生活费”、“公司楼下咖啡”、“给妈妈买衣服”）时，模型主动提炼并填充 `note` 字段，杜绝信息丢失；
   - 支持多轮上下文交互，具备失败工具重试与数据回滚机制。
 * **高保真金融交易卡片与原地轻量微调（In-place Micro-Adjustments）**：
-  - 交易卡片（[`AITransactionCardView`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Features/AIAssistant/AIAssistantView.swift)）遵循 `maxWidth: 320` 弹性自适应布局，主金额对齐 [`MoneyValue.formatted`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Domain/LedgerMath.swift) 金融字号（28pt `DINAlternate-Bold`），内联嵌入真实分类图标 `TransactionCategoryIconView`；
+  - 交易卡片（[`AITransactionCardView`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/AIAssistant/AIAssistantView.swift)）遵循 `maxWidth: 320` 弹性自适应布局，主金额对齐 [`MoneyValue.formatted`](file:///Users/yusir/my_project/love-tool/LoveTool/Domain/LedgerMath.swift) 金融字号（28pt `DINAlternate-Bold`），内联嵌入真实分类图标 `TransactionCategoryIconView`；
   - **分类原地微调**：点击分类胶囊原地呼出级联/常用分类 `Menu`，点击即刻更新持久化实体并刷新卡片，告别全屏跳转；
   - **账户原地微调**：点击账户胶囊弹出可选资金账户 `Menu`，切换后通过 `TransactionWriter.save` 严格触发双式记账分录回滚与重算，确保资产大盘与各账户余额守恒；
   - 保留“编辑”（唤起全功能编辑器）与“撤销”（物理回滚）能力，外部全量编辑器关闭时自动触发卡片双向同步（`session.refreshCard`）。
@@ -236,19 +259,19 @@ erDiagram
   - 每次唤起会话自动重载最新活跃 Profile 配置（`session.reloadConfiguration`），设置项修改即时生效。
 * **智能缺槽反问、高频使用排序与“更多”快捷选择器（Interactive Clarification Chips & Escape Hatch）**：
   - 当记账要素缺失或意图存在歧义时，LLM 结构化调用 `ask_clarification(question:options:)` 工具发起追问；
-  - **高频常用智能排序（LRU & Frequency Ranking）**：[`AIOptionExtractor`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Features/AIAssistant/AIAssistantModels.swift) 动态统计近 100 笔流水，综合使用频次与最近使用时序对用户账户与分类进行加权排序，保证优先推荐用户最常用的主力渠道（如微信零钱、主力信用卡、支付宝），并同步注入 LLM 的 System Prompt；
+  - **高频常用智能排序（LRU & Frequency Ranking）**：[`AIOptionExtractor`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/AIAssistant/AIAssistantModels.swift) 动态统计近 100 笔流水，综合使用频次与最近使用时序对用户账户与分类进行加权排序，保证优先推荐用户最常用的主力渠道（如微信零钱、主力信用卡、支付宝），并同步注入 LLM 的 System Prompt；
   - **横向快捷选项胶囊**：消息气泡下方自适应渲染横向滚动胶囊组，轻触带 `HapticFeedback.selection()` 震动反馈并一键填槽发送；
   - **“更多账户 ▾ / 更多分类 ▾” 原地逃生舱**：内置 `AIClarificationKind` 意图判定引擎，在胶囊末尾自适应渲染原生 `Menu`。当候选未命中时，用户轻点就地展开所有账户（按类型分组）或分类（支持级联子分类），点击即发送，实现 100% 覆盖率与全流程免打字闭环。
 * **多笔流水批量录入聚合折叠卡片（Batch Transaction Deck）**：
-  - 单次多笔交易录入时，模型连续调用 `create_transaction`，会话层自动将多笔（≥2笔）交易收纳聚合为一张 [`AIBatchTransactionCardView`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Features/AIAssistant/AIAssistantView.swift)；
-  - 汇总栏实时展示笔数及严格基于 [`LedgerMath`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Domain/LedgerMath.swift) 计算的总支出与总收入；
+  - 单次多笔交易录入时，模型连续调用 `create_transaction`，会话层自动将多笔（≥2笔）交易收纳聚合为一张 [`AIBatchTransactionCardView`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/AIAssistant/AIAssistantView.swift)；
+  - 汇总栏实时展示笔数及严格基于 [`LedgerMath`](file:///Users/yusir/my_project/love-tool/LoveTool/Domain/LedgerMath.swift) 计算的总支出与总收入；
   - 默认展示前 2 笔高保真交易条目，支持一键平滑展开全部或收起，单笔交易支持点击呼起全功能修改抽屉；
   - 底部集成「全部撤销」/「全部恢复」一键原子级物理回滚与反向重建，保障批量录入整洁度与防误触能力。
 * **防断流语音流式识别（Pause-Resistant Voice Input）**：
   - 基于 iOS 原生语音框架（`SFSpeechRecognizer`）与音频引擎（`AVAudioEngine`）；
-  - 针对 iOS 端侧识别模型在说话停顿 1~2 秒时清空内部 buffer 的特性，通过 [`AIVoiceInputController.swift`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Features/AIAssistant/AIVoiceInputController.swift) 采用 `committedTranscript` 与 `lastIncomingSegment` 双层缓冲机制，结合前缀延续与同音纠错算法（`isContinuation`），彻底解决停顿时前序已识别内容被覆盖冲掉的痛点，支持任意停顿无损连续记账。
+  - 针对 iOS 端侧识别模型在说话停顿 1~2 秒时清空内部 buffer 的特性，通过 [`AIVoiceInputController.swift`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/AIAssistant/AIVoiceInputController.swift) 采用 `committedTranscript` 与 `lastIncomingSegment` 双层缓冲机制，结合前缀延续与同音纠错算法（`isContinuation`），彻底解决停顿时前序已识别内容被覆盖冲掉的痛点，支持任意停顿无损连续记账。
 * **会话历史安全截断（Turn-Safe History Truncation）**：
-  - [`AIAssistantSession.swift`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Features/AIAssistant/AIAssistantSession.swift) 内置 `trimHistory` 引擎，以 `user` 角色作为合法切分锚点；
+  - [`AIAssistantSession.swift`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/AIAssistant/AIAssistantSession.swift) 内置 `trimHistory` 引擎，以 `user` 角色作为合法切分锚点；
   - 严格保持 `assistant(tool_calls)` 与紧随其后的 `tool(result)` 成对完整，自动过滤游离的头部 `tool` 消息，防止大模型端点报 HTTP 400 Bad Request 错误。
 * **流式分片缓冲解析（ThinkTagStreamParser）**：
   - 针对大模型 SSE 流式输出中的 `<think>` 与 `</think>` 标签，引入滑动字符缓冲状态机；
@@ -324,7 +347,7 @@ erDiagram
   - `TransactionWriter` 在落库前校验来源账户、目标账户、账本和币种；普通流水无法跨账本写入，转账可显式跨账本。AI 的创建、查询、编辑、删除、账户匹配和分类匹配均受当前账本边界约束。
   - **老数据向下兼容**：历史遗留无 `ledger` 归属的流水只在默认账本中兼容显示，不渗漏到其他账本。
   - **删除保护**：存在跨账本转账的账本不能直接删除，只能保留或归档，防止破坏另一端流水和账户余额。
-  - **真实数据拆分**：`LedgerSplitMigrationView` 提供迁移入口；完整规则、数据基线、失败恢复和验收结果见 [`docs/ledger-split-and-optimization-execution-plan.md`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/docs/ledger-split-and-optimization-execution-plan.md)。
+  - **真实数据拆分**：`LedgerSplitMigrationView` 提供迁移入口；完整规则、数据基线、失败恢复和验收结果见 [`docs/ledger-split-and-optimization-execution-plan.md`](file:///Users/yusir/my_project/love-tool/docs/ledger-split-and-optimization-execution-plan.md)。
 * **全流程交互与管理页面**：
   - **账本切换抽屉 (`LedgerSwitcherSheet`)**：首页左上角呼出，卡片化展示各未归档账本、当月支出/收入概览及当前活跃勾选标记，轻触一秒切换；提供“新建账本”与右上角直达管理。
     - *性能架构（查询提升与解耦）*：抽屉内部顶层统一执行当月流水查询并在内存聚合计算各账本收支，子卡片 `LedgerSwitcherCard` 采用纯展示组件，严禁在 `ForEach` 子卡片内初始化动态 `@Query` 造成主线程更新风暴；
@@ -337,10 +360,11 @@ erDiagram
 
 ### 4.13 Personal Team 自动续签与真机部署 (`scripts/`)
 
-* **后台调度**：`install_auto_resign.sh` 注册用户级 LaunchAgent `com.yusir.ledgerreplica.auto-resign`，登录后立即检查，此后每 6 小时检查一次；任务使用后台优先级与低 I/O 优先级，不常驻进程。
+* **后台调度**：`install_auto_resign.sh` 注册用户级 LaunchAgent `com.yusir.lovetool.auto-resign`，登录后立即检查，此后每 6 小时检查一次；任务使用后台优先级与低 I/O 优先级，不常驻进程。
 * **到期窗口与连接条件**：`auto_resign.sh` 记录最近一次成功覆盖安装所使用描述文件的到期时间，仅在剩余有效期不超过 48 小时时续签；目标 iPhone 可通过 USB 或 Xcode 已配对的同一 Wi-Fi 连接访问。手机不可达时不修改任何状态，等待下一轮重试；进入最后 24 小时仍不可达时发送 Mac 通知。
-* **签名与安装链路**：进入 48 小时续签窗口时，先把上次成功安装所用的 Xcode 本地描述文件移至状态目录备份，再使用已登录 Xcode 的 Apple Account、Personal Team 和 `-allowProvisioningUpdates` 执行干净构建，确保产物重新签名；构建失败时恢复原缓存。安装前依次校验描述文件 App ID、目标设备 UDID、有效期、是否超过 48 小时安全窗口、到期时间是否比旧签名延长，以及 App 代码签名。仅在校验通过后以固定 Bundle ID `com.yusir.ledgerreplica` 覆盖安装；否则保留手机现有 App 并在下次检查时重试。续签流程从不执行卸载，因此保留原 SwiftData 应用数据容器。
-* **幂等、并发与可观测性**：文件锁阻止检查任务重入，独立 DerivedData 缓存降低后续续签成本，2 MB 日志轮转避免无限增长；成功状态保存在 `~/Library/Application Support/LedgerReplicaAutoResign/`，日志保存在 `~/Library/Logs/LedgerReplicaAutoResign/`。构建或安装错误每 12 小时最多通知一次，支持 `--status`、`--dry-run` 与 `--force` 诊断入口。
+* **签名与安装链路**：进入 48 小时续签窗口时，先把上次成功安装所用的 Xcode 本地描述文件移至状态目录备份，再使用已登录 Xcode 的 Apple Account、Personal Team 和 `-allowProvisioningUpdates` 执行干净构建，确保产物重新签名；构建失败时恢复原缓存。安装前依次校验描述文件 App ID、目标设备 UDID、有效期、是否超过 48 小时安全窗口、到期时间是否比旧签名延长，以及 App 代码签名。仅在校验通过后以固定 Bundle ID `com.yusir.lovetool` 覆盖安装；否则保留手机现有 App 并在下次检查时重试。续签流程从不执行卸载，因此保留原 SwiftData 应用数据容器。
+* **机器相关配置**：`TEAM_ID` 与 `DEVICE_ID` 不写死在脚本里，改由 git 忽略的 `scripts/auto_resign.conf` 提供（模板 `auto_resign.conf.example`），同名环境变量可覆盖；未配置时脚本在 `--check` / `--force` 下直接报错退出，不会半途执行。
+* **幂等、并发与可观测性**：文件锁阻止检查任务重入，独立 DerivedData 缓存降低后续续签成本，2 MB 日志轮转避免无限增长；成功状态保存在 `~/Library/Application Support/LoveToolAutoResign/`，日志保存在 `~/Library/Logs/LoveToolAutoResign/`。构建或安装错误每 12 小时最多通知一次，支持 `--status`、`--dry-run` 与 `--force` 诊断入口。
 * **平台边界**：后台续签依赖 Mac 已唤醒、Xcode 账号仍有效、手机保持开发者配对及同一开发证书信任。首次安装或证书信任被撤销后，仍需用户在 iPhone「设置 → 通用 → VPN 与设备管理」完成一次系统级信任；后续同证书的描述文件更新无需重复配置。
 
 ---
@@ -363,7 +387,7 @@ erDiagram
 
 ## 五、 维护与迭代红线
 
-1. **财务严谨性**：涉及金额操作必须统一使用 [`LedgerMath`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/outputs/icost-native/LedgerReplica/Domain/LedgerMath.swift) 进行舍入与守恒检验，禁止使用 `Double` 直接做浮点等于比较或简单相加。
+1. **财务严谨性**：涉及金额操作必须统一使用 [`LedgerMath`](file:///Users/yusir/my_project/love-tool/LoveTool/Domain/LedgerMath.swift) 进行舍入与守恒检验，禁止使用 `Double` 直接做浮点等于比较或简单相加。
 2. **Schema 迁移规范**：当修改 `LedgerModels.swift` 中的持久化结构时，必须递增版本并在 `LedgerSchema.swift` 中编写 Migration Stage，严禁直接硬改 Schema 破坏既有数据。
 3. **架构同步原则**：每次开发新功能或调整既有模块，必须严格遵守 `AGENTS.md` 中的规范，同步更新本说明书与 `docs/CHANGELOG.md`。
 4. **自动化测试交付红线（Zero User-QA Policy）**：任何涉及 UI、交互、键盘与业务流转的变更，严禁未经端到端自动化 UI 测试验证就直接交给用户测试；必须由 Agent 自行运行 XCUITest 跑通全部交互断言并捕获实机截图自检无误后方可交付。
@@ -371,12 +395,13 @@ erDiagram
 
 ## 文档与工程仓库归档
 
-工作空间 `docs/` 为权威文档目录；工程 Git 根目录为 `outputs/icost-native/`。从 2026-10-01 起，提交交付时同步将 `ARCHITECTURE.md`、`CHANGELOG.md` 和 `ledger-split-and-optimization-execution-plan.md` 当前版本复制到工程仓库 `docs/`，仓库副本使用相对链接，确保 GitHub 源码与架构、设计决策、验证记录一起归档。测试运行日志与截图继续保留于工作空间 `work/`，不作为源码上传。
+`docs/` 为权威文档目录，仓库 Git 根目录即工程根目录，架构、设计决策与验证记录随源码一起归档在 GitHub 上。测试运行日志与截图不作为源码上传。
 
 
 ### 4.15 爱情工具箱首页与「改进自己」（2026-10-03）
 
-* **品牌与导航**：桌面显示名为「爱情工具箱」，Bundle ID、URL Scheme、工程名及既有数据库路径不变。`ToolboxView.swift` 的 `RootView` 展示记账、回忆、改进自己三张卡片，各工具懒加载并在切换后保留视图状态。进入子工具后移除顶栏可见的「< 工具箱」退回条，采用交互式左侧边缘向右拖拽手势流畅退出回工具箱首页，同时提供无障碍「返回工具箱」操作，透明辅助触发器不参与触屏命中，避免覆盖切账本按钮；自动化使用真实边缘手势返回。当前工具和当前记账 Tab 显式置顶，避免隐藏 NavigationStack 抢占点击；`LedgerToolView` 保留账本/资产/统计底栏；回忆独立进入并通过 isActive 暂停渲染；快捷记账与周期通知自动路由至记账。
+* **品牌与导航**：桌面显示名为「爱情工具箱」。`Features/Toolbox/RootView.swift` 的 `RootView` 展示记账、回忆、改进自己三张卡片，各工具懒加载并在切换后保留视图状态。
+* **工具注册表（2026-12-09 重构）**：首页不再硬编码工具。每个工具实现 `Core/ToolRegistry/ToolRegistry.swift` 的 `ToolboxTool` 协议（`id` / `title` / `subtitle` / `symbol` / `tint` / `prefersDarkAppearance` / `makeView(isActive:)`），并在 `ToolRegistry.all` 里注册一行；首页只遍历注册表渲染卡片与视图，新增工具不必改首页代码。`AnyToolboxTool` 负责类型擦除——存在类型 `any ToolboxTool` 无法在 `ForEach` 中满足 `Identifiable`。三个适配器分别是 `Features/Ledger/LedgerTool.swift`、`Features/Memories/MemoriesTool.swift`、`Features/Growth/GrowthTool.swift`。进入子工具后移除顶栏可见的「< 工具箱」退回条，采用交互式左侧边缘向右拖拽手势流畅退出回工具箱首页，同时提供无障碍「返回工具箱」操作，透明辅助触发器不参与触屏命中，避免覆盖切账本按钮；自动化使用真实边缘手势返回。当前工具和当前记账 Tab 显式置顶，避免隐藏 NavigationStack 抢占点击；`LedgerToolView` 保留账本/资产/统计底栏；回忆独立进入并通过 isActive 暂停渲染；快捷记账与周期通知自动路由至记账。
 * **数据边界**：`Features/Growth/GrowthModels.swift` 定义独立 `GrowthSchemaV1` / `GrowthMigrationPlan`，在 `Application Support/Growth/growth.store` 保存经验、会话、消息。财务 V4 和回忆 V1 不变。`GrowthStore` 使用显式保存与失败回滚，启动时把未完成生成标为已中断；原文、分块位置、摘要状态、正文哈希、版本和引用快照均持久化。索引可重建，不作为原文来源。
 * **经验管理**：支持标题、正文、日期、类型和标签，手写/粘贴、TXT/Markdown 多选文件导入；每篇最多 50,000 字，每文件读取前限制 2MB。支持 UTF-8、带 BOM 的 UTF-16、GB18030，拒绝空白、无法解码及含 NUL 的二进制文本；逐文件反馈成功/失败，SHA-256 正文完全相同则跳过。可本地搜索、编辑、删除及重试整理。JSON 格式版本 1 导出/合并恢复经验（不含对话），恢复前验证整个文件，按正文去重，冲突 ID 重分配，不覆盖本地新版本，重新建立分块与摘要。
 * **整理与检索**：`GrowthIndexer` 按段落/句子边界分块（目标800、最多1200字、约100字重叠）。启用在线处理后串行生成分块摘要并汇总至200字；任务带原文版本和代次，修改、删除、关闭在线处理会取消旧任务，迟到结果不可恢复旧数据。`GrowthLexicalIndex` 为独立 actor，按 ID/版本缓存中文分词和双字片段倒排词频；BM25 初筛和分块排序不占用主 UI actor。`GrowthRetriever` 给现有聊天模型发送摘要目录（60篇内全目录，最多16,000字，超限按本地排名截断），返回记录 ID 和检索词；白名单校验后与关键词候选合并。最多5篇、12段、12,000字原文进入回答，轮询分配段落避免单篇挤占全部候选。模型选文异常降级本地检索并显示提示；无摘要时用标题及原文前200字检索。
@@ -395,15 +420,15 @@ erDiagram
 * **共享执行器与隔离**：`GrowthRuntime` 在同一应用进程缓存 `GrowthChatService` 和 `GrowthStore`；成长页面与 App Intent 复用容器，避免第二次初始化把正在生成的消息标为中断。`GrowthQuestionRunner` 统一召回、提示词、取消检查和引用验证；发送原文前及回答返回后都检查来源版本。成长原文、财务 V4、回忆 V1 和成长 V1 数据库路径及 Schema 保持不变，不向组件复制数据库或密钥。
 * **快捷提问生命周期**：`GrowthQuickQuestions` 每次新建独立会话，仅复用经验库，后台提问不修改前台选中的会话。沿用最多 5 篇／12 段／12,000 字证据，不等待经验整理。请求前检查解锁、模型配置、在线授权和 8,000 字问题限制；一次仅有一个快捷提问。20 秒期限覆盖召回和最终回答的等待，取消或超时保存问题和失败状态，并保留上一份成功组件结果。独立计算任务无法在迟到后写入结果；生成期间删除会话时，在成功和失败回调前再次核验会话存在，不访问已删除对象或重发快照。私有成长目录中的 `quick-requests-v1.json`（最多 100 项）记录请求 UUID 与会话，重复回调不重复建会话；查看完整回答按该 UUID 路由至本次会话。
 * **同次回答提炼**：快捷最终请求返回 `answer`、`points`、`needsClarification` JSON；普通流式聊天末尾附加受隔离的 `GROWTH_SUMMARY`，不把整理标记流入聊天正文。摘要与完整回答来自同一次最终请求，不追加摘要请求。重点最多三条／合计 90 字；格式解析失败仅显示「查看完整回答」。信息不足展示需补充的问题；仅保留实际提供且版本有效的引用。
-* **共享快照**：App Group `group.com.yusir.ledgerreplica.growth` 仅保存格式版本 1 的 `growth-result-v1.json`（会话 UUID、问题短标题、重点、需补充标志、更新时间）及桌面隐藏开关。快照原子写入、采用首次解锁后可读保护；未知版本或超过 8 KB 拒绝读取。成功回答请求 WidgetCenter 刷新，失败不覆盖；删除匹配历史会话时清除快照。刷新由 iOS 调度，没有逐字更新或立即刷新保证。
-* **实际扩展与展示**：`GrowthWidget` 为独立 WidgetKit 扩展，只读本地快照，不请求模型。中号横向卡片与应用内预览共用 `GrowthAdviceCard` 和 `AppTheme`，包括空状态、更新时间、问题、重点、补充信息标识、隐私隐藏与语音入口。最大辅助字号时组件内限制至 xLarge，并减少展示重点数量，保持入口处于固定卡片内部；完整聊天使用系统字体。正文 Link 通过 `ledgerreplica://growth?conversation=<UUID>` 打开相应会话，语音入口通过 `shortcuts://run-shortcut?name=问问过去的我` 启动已导入的工作流。URL 不包含原文、问题或密钥。
-* **工程与续签**：`project.yml` 嵌入 `GrowthWidget.appex`，主应用和扩展声明相同 App Group；扩展版本跟随项目版本。`verify_growth_signing.py` 在安装前同时校验两份签名、描述文件、团队、设备、共享组与有效期。自动续签记录扩展描述文件 UUID，并以主应用／扩展两份描述文件中较早的到期时间判断续签窗口，到期时同时刷新两份文件，失败恢复缓存；覆盖安装保持原容器。
+* **共享快照**：App Group `group.com.yusir.lovetool` 仅保存格式版本 1 的 `growth-result-v1.json`（会话 UUID、问题短标题、重点、需补充标志、更新时间）及桌面隐藏开关。快照原子写入、采用首次解锁后可读保护；未知版本或超过 8 KB 拒绝读取。成功回答请求 WidgetCenter 刷新，失败不覆盖；删除匹配历史会话时清除快照。刷新由 iOS 调度，没有逐字更新或立即刷新保证。
+* **实际扩展与展示**：`LoveToolWidget` 为独立 WidgetKit 扩展，只读本地快照，不请求模型。中号横向卡片与应用内预览共用 `GrowthAdviceCard` 和 `AppTheme`，包括空状态、更新时间、问题、重点、补充信息标识、隐私隐藏与语音入口。最大辅助字号时组件内限制至 xLarge，并减少展示重点数量，保持入口处于固定卡片内部；完整聊天使用系统字体。正文 Link 通过 `lovetool://growth?conversation=<UUID>` 打开相应会话，语音入口通过 `shortcuts://run-shortcut?name=问问过去的我` 启动已导入的工作流。URL 不包含原文、问题或密钥。
+* **工程与续签**：`project.yml` 嵌入 `LoveToolWidget.appex`，主应用和扩展声明相同 App Group；扩展版本跟随项目版本。`verify_growth_signing.py` 在安装前同时校验两份签名、描述文件、团队、设备、共享组与有效期。自动续签记录扩展描述文件 UUID，并以主应用／扩展两份描述文件中较早的到期时间判断续签窗口，到期时同时刷新两份文件，失败恢复缓存；覆盖安装保持原容器。
 * **测试边界**：确定性 Mock 与合成经验用于自动化。DEBUG 的 `GrowthDeviceVerification` 只使用 `Application Support/GrowthShortcutQA` 和独立授权 suite，进入前备份旧组件快照，清理时恢复旧快照，不读取私人经验或真实模型密钥；合成快捷文件只在明确的真机验收启动参数下提供。真机 UI 驱动连接失败与系统刷新／听写的实际限制必须单独记录，不能用直接调用 Intent 的单元测试冒充系统快捷指令验收。
 
 * **2026-10-05 验证记录**：
   - iPhone SE 3 / iOS18：全量148个单元测试与4条兼容 UI 流程通过；最终新增删除竞态后10条快捷提问单元测试重跑通过，因此最终149个不同单元用例均有通过记录（非一次149条完整运行）。语音设置／组件状态／历史直达继续追问／重启更新两条 UI 用例通过；系统快捷指令真实导入、权限、主 App 被终止时后台合成提问及精简结果卡一条 UI 用例通过，共7条不同 UI 流程。最终会话直达用例追加重启后再次提问并重跑通过。
   - XCUITest 实际截图检查：语音设置、三条建议、空状态、隐藏、长标题与最大辅助字号、追问和键盘无异常。固定组件在最大辅助字号时仅显示第一条，保持语音入口可见，应用正文不限制系统字号。
-  - 使用 Xcode GrowthWidget scheme 在专用模拟器桌面运行真正 WidgetKit 扩展，空状态与实际三条建议截图已核验，标题／时间／三条重点／语音入口均在中号卡片内。该桌面视检区别于应用内共用视图测试；系统组件库在此模拟器为空，原桌面用例因未有常驻组件跳过，未计入通过数，移除了该依赖外部安装且无法验证内容的用例。没有据此承诺真机刷新时延。
+  - 使用 Xcode LoveToolWidget scheme 在专用模拟器桌面运行真正 WidgetKit 扩展，空状态与实际三条建议截图已核验，标题／时间／三条重点／语音入口均在中号卡片内。该桌面视检区别于应用内共用视图测试；系统组件库在此模拟器为空，原桌面用例因未有常驻组件跳过，未计入通过数，移除了该依赖外部安装且无法验证内容的用例。没有据此承诺真机刷新时延。
   - iPhone 12 Pro Max / iOS18.1.1：10条快捷提问单元测试通过，包括直接 AppIntent、独立会话、异常／取消／超时、并发、迟到结果、删除、快照和合成隔离。真机 XCUITest 三次在测试启动前因 XCTestDriverInterface 通道 code74／IDE disconnection 退出，未执行系统快捷指令界面流程；不能宣称真机系统听写、后台系统快捷调用或组件刷新完成端到端验收。模拟器的真实系统快捷链路通过不替代该限制。
   - 自动续签 --force 实际执行成功，严格校验主应用与扩展 App Group／设备／有效期后覆盖安装。最后包含删除竞态保护的产物再次严格校验、覆盖安装并无测试参数正常启动；保留 Bundle ID、原数据库与路径，无卸载／清库。本轮未重新审计用户私人旧数据，也未上传既有经验、调用真实模型或处理真实录音。
   - 结果、签名与安装日志、实际截图及失败原因归档在根目录 `work/growth-voice-verified/verification.json` 与该目录的 `.xcresult`。添加快捷指令、背面三击绑定、桌面组件属于 iOS 系统配置，需用户在系统界面完成；应用提供逐步说明。
@@ -417,3 +442,19 @@ erDiagram
 * **历史兼容**：`ImportWithdrawal` 保留旧结构变化收据的禁撤回标记，防止删除迁移后的关联流水；不依赖退役迁移模块、不重新执行迁移。
 * **版本控制边界**：2026-10-06用户明确授权后，在独立镜像用官方 git-filter-repo v2.47.0 清理全部30个开发提交：移除私人迁移历史、源码修复/别名/真实账单测试，旧含私人信息文档改为脱敏说明，提交说明脱敏，保留作者、日期和顺序。最新文件树与已验收版本完全一致；本轮仅新增文档记录。远端只有main，使用精确旧值的 force-with-lease 更新；本地同步新历史并清除旧引用/对象，完整旧备份和审计仅在仓库外本机保存。GitHub旧SHA缓存/服务端GC需支持团队处理，支持请求草稿未发送；其他旧克隆/fork不在本次控制范围，须重新克隆或按官方流程清理，禁止合并旧历史。不得将分支更新描述成已经清除所有缓存和外部副本。
 * **验证与测试隔离**：新增启动关系/余额保护、公共图标/分类与历史禁撤回标记测试；新增设置迁移入口退役 UI 测试。DEBUG 重置按 ModelConfiguration.url 清理当前配置测试库，并禁止自动同步，正常存储配置与同步不改。最终在 iPhone SE 3 / iOS18 完整执行142项单元、7条UI流程全部通过；实际设置页与账户卡片截图布局正常。前两轮失败及修复说明、证据路径见本次 CHANGELOG。
+
+---
+
+### 4.18 LoveTool 整体重构（2026-12-09）
+
+用户确认手机上的旧 app 已不再使用、历史账本数据可全部丢弃（后续从随手记重新导出导入），因此重构不受「改动会威胁设备数据」的约束，得以清除全部历史命名包袱。
+
+* **工程与 target 改名**：`LedgerReplica` → `LoveTool`（含 `LedgerReplicaTests` / `LedgerReplicaUITests` / `GrowthWidget` → `LoveToolTests` / `LoveToolUITests` / `LoveToolWidget`）。Bundle ID 统一为 `com.yusir.lovetool`（`.tests` / `.uitests` / `.widget`）。工程由 `project.yml` 经 `xcodegen` 重生成。
+* **运行时标识**：App Group `group.com.yusir.lovetool`、URL Scheme `lovetool://`、Bonjour `_lovetool._tcp`、快捷方式 type `com.yusir.lovetool.quick-entry`、存活的 UserDefaults 前缀 `lovetool.*`、默认账本 `sourceIdentifier` 由 `icost:default` 改为 `lovetool:default`、同步 PSK 盐与设备键同步换前缀。
+* **结构重整**：新增 `Core/`（`Theme/` 自 `DesignSystem/`、`Database/` 自 `Data/`、`ToolRegistry/` 新增）；记账相关的 7 个特性目录归入 `Features/Ledger/`；`Features/Root/` → `Features/Toolbox/`，并把文件名与类型名对齐（`LedgerToolView.swift` 持有 `LedgerToolView`，`Toolbox/RootView.swift` 持有 `RootView`）。工具箱首页改为注册表驱动（见 4.15）。
+* **死代码与历史修复退役**：删除 `Migration/ICostMigrationImporter.swift`（605 行）及测试、`AppBootstrapper` 中 6 个一次性数据修复（含 `PersistentStoreIntegrityRepair` 的 SQLite 完整性修复）、`qa/` 17 张开发期对比截图（30M）、`design-qa.md`、`scripts/compose_*.swift`。`AppBootstrapper` 由 557 行减至 193 行，只负责首次启动播种默认账本与初始分类；`prepare()` 不再有 `importPendingArchives` 参数。
+  * ⚠️ **已知取舍**：删除完整性修复后，数据库损坏不再有启动自愈，会直接以错误形式暴露。用户已确认接受。
+* **快捷指令可再生**：`Resources/*.shortcut` 是**已签名二进制**，bundle id 压缩编码在内部，无法原地修改。本次补齐了缺失的生成器 `scripts/shortcuts/build_receipt_shortcut.py`（此前 `双击自动记账.shortcut` 是直接提交的二进制，改标识即无法再生），三个快捷指令均改为「脚本生成 → `shortcuts sign --mode anyone` 签名」产出。
+* **自动续签参数化**：`scripts/auto_resign.sh` 的 `TEAM_ID` / `DEVICE_ID` 不再写死，改由 git 忽略的 `scripts/auto_resign.conf` 提供（模板 `auto_resign.conf.example`），同名环境变量可覆盖；未配置时 `--check` / `--force` 直接报错退出。LaunchAgent 标签改为 `com.yusir.lovetool.auto-resign`，状态与日志目录改为 `LoveToolAutoResign`。
+* **验证**：编译通过；137 项单元测试全部通过（142 项减去随被删代码一并移除的 5 项）。UI 测试 54 项中 10 项失败，已在 `main`（`1caf3e7`）用同样条件（先 `simctl erase`）复现确认全部为既有失败，与本次重构无关，详见本次 CHANGELOG。
+* **待用户手动完成**：GitHub 仓库改名 `MeowLedger` → `LoveTool`；新 Bundle ID 首次安装需在 iPhone「设置 → 通用 → VPN 与设备管理」重新信任证书；旧 app 可自行卸载。

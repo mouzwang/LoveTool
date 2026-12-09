@@ -3,13 +3,13 @@
 set -eu
 set -o pipefail
 
-LABEL="com.yusir.ledgerreplica.auto-resign"
+LABEL="com.yusir.lovetool.auto-resign"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 RENEW_SCRIPT="$SCRIPT_DIR/auto_resign.sh"
 LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
 PLIST_PATH="$LAUNCH_AGENTS_DIR/$LABEL.plist"
-STATE_DIR="$HOME/Library/Application Support/LedgerReplicaAutoResign"
-LOG_DIR="$HOME/Library/Logs/LedgerReplicaAutoResign"
+STATE_DIR="$HOME/Library/Application Support/LoveToolAutoResign"
+LOG_DIR="$HOME/Library/Logs/LoveToolAutoResign"
 LAUNCHD_LOG="$LOG_DIR/launchd.log"
 DOMAIN="gui/$(/usr/bin/id -u)"
 

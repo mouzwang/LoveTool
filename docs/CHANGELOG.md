@@ -1,6 +1,8 @@
-# 爱情工具箱 (LedgerReplica) 开发与架构演进日志
+# 爱情工具箱 (LoveTool) 开发与架构演进日志
 
-> **维护规则**：根据 `AGENTS.md` 规范，任何开发人员或 AI Agent 在对本项目进行代码变更（新增功能、修复 Bug、架构调整、性能优化等）后，**必须**在本文件中追加一笔记录，并同步核对与更新 [`docs/ARCHITECTURE.md`](file:///Users/yusir/Documents/Codex/2026-08-30/ni/docs/ARCHITECTURE.md)。
+> **维护规则**：根据 `AGENTS.md` 规范，任何开发人员或 AI Agent 在对本项目进行代码变更（新增功能、修复 Bug、架构调整、性能优化等）后，**必须**在本文件中追加一笔记录，并同步核对与更新 [`docs/ARCHITECTURE.md`](ARCHITECTURE.md)。
+>
+> **历史条目说明**：本文件是历史记录。旧条目里的 `LedgerReplica`、`icost-native`、旧绝对路径等是**当时的真实状态**，不要回改，只在顶部追加新条目。
 
 ---
 
@@ -18,6 +20,36 @@
 * **架构与功能同步说明**：是否已更新 `docs/ARCHITECTURE.md` 对应章节；
 * **验证结果**：编译/单元测试/真机/模拟器测试结果。
 ```
+
+---
+
+### [2026-12-09] LoveTool 整体重构：命名统一、工具注册表、死代码退役
+
+* **变更类型**：Refactor / Architecture / Docs
+* **前置决策（用户 2026-12-09 明确）**：手机上的旧 app 已不再使用，历史账本数据可全部丢弃，后续从随手记重新导出并由 AI 协助导入。因此本次重构不再受「改动会威胁设备现有数据」的约束。完整方案见 `docs/REFACTOR_PLAN.md`（落地后归档）。
+* **变动范围**：
+  * 工程：`project.yml`、`LoveTool.xcodeproj`（xcodegen 重生成）；目录 `LedgerReplica` → `LoveTool`、`LedgerReplicaTests` → `LoveToolTests`、`LedgerReplicaUITests` → `LoveToolUITests`、`GrowthWidget` → `LoveToolWidget`；entitlements 改名；16 个测试文件的 `@testable import`。
+  * 运行时标识：`LoveTool/Info.plist`、`LoveTool/LoveTool.entitlements`、`LoveToolWidget/LoveToolWidget.entitlements`、`LoveTool/SharedGrowth/GrowthWidgetSnapshot.swift`、`LoveTool/App/LoveToolApp.swift`、`LoveTool/Sync/{BonjourSync,SyncEngine,SyncTypes}.swift`、`LoveTool/Features/Growth/{AskGrowthIntent,GrowthQuickQuestions,GrowthQuestionRunner}.swift`、`LoveTool/Features/Ledger/{LedgerManager,LedgerManagementViews,QuickEntry/QuickReceiptOptions,Recurring/RecurringRuleEngine,Transactions/TransactionMetadataJournal}.swift`、`LoveTool/Domain/LedgerEnums.swift`、`LoveTool/Resources/*.shortcut`（3 个，重新生成并签名）、`scripts/{auto_resign.sh,install_auto_resign.sh,verify_growth_signing.py}`、`scripts/shortcuts/{build_growth_shortcut.py,build_receipt_shortcut.py}`。
+  * 结构：新增 `LoveTool/Core/{Theme,Database,ToolRegistry}`；`Features/{Accounts,Transactions,Statistics,Recurring,QuickEntry,AIAssistant}` 归入 `Features/Ledger/`；`Features/Root/` → `Features/Toolbox/`；新增 `Core/ToolRegistry/ToolRegistry.swift` 与三个工具适配器 `Features/{Ledger/LedgerTool,Memories/MemoriesTool,Growth/GrowthTool}.swift`。
+  * 删除：`LoveTool/Migration/ICostMigrationImporter.swift`、`LoveToolTests/{ICostMigrationImporterTests,PersistentStoreRepairTests}.swift`、`qa/`（17 张截图，30M）、`design-qa.md`、`scripts/compose_{comparison,top_comparison}.swift`。
+  * 文档：`AGENTS.md`（重写，含《命名约定》）、`README.md`、`docs/ARCHITECTURE.md`（目录树、4.13、4.15 及新增 4.18）、`docs/archive/`（归档 `ni/docs` 独有 6 个文档）。
+* **核心内容与设计决策**：
+  1. **工程与 target 改名**：`LedgerReplica` → `LoveTool`，Bundle ID 统一为 `com.yusir.lovetool`（`.tests` / `.uitests` / `.widget`）。全程在 `refactor/lovetool` 分支，`main` 未动。
+  2. **运行时标识清除**：App Group `group.com.yusir.lovetool`、URL Scheme `lovetool://`、Bonjour `_lovetool._tcp`、快捷方式 type `com.yusir.lovetool.quick-entry`、存活的 UserDefaults 前缀 `lovetool.*`、默认账本 `sourceIdentifier` `icost:default` → `lovetool:default`、同步 PSK 盐与设备键。源码中 `ledgerreplica` 与 `icost.` 已清零。
+  3. **工具注册表**：首页不再硬编码工具。每个工具实现 `ToolboxTool` 协议并在 `ToolRegistry.all` 注册一行，首页只遍历注册表渲染。新增工具 = 新建文件夹 + 注册一行，不必改首页。用 `AnyToolboxTool` 做类型擦除，因为存在类型 `any ToolboxTool` 无法在 `ForEach` 中满足 `Identifiable`。
+  4. **文件名与类型名对齐**：原先 `RootView.swift` 持有 `LedgerToolView`、`ToolboxView.swift` 持有 `RootView`，读代码最易出错；现为 `Features/Ledger/LedgerToolView.swift` 与 `Features/Toolbox/RootView.swift`。
+  5. **死代码退役**：删除 iCost 导入器（数据来源已明确为随手记）与 `AppBootstrapper` 中 6 个一次性数据修复（含 SQLite 完整性修复）。`AppBootstrapper` 由 557 行减至 193 行，只负责首次启动播种默认账本与初始分类；`prepare()` 去掉 `importPendingArchives` 参数，`DatabaseProvider` 不再在开库前跑修复。
+     * ⚠️ **已知取舍**：删除完整性修复后，数据库损坏不再有启动自愈，会直接以错误暴露。已向用户说明并获确认接受。
+  6. **快捷指令可再生**：`Resources/*.shortcut` 是已签名二进制，bundle id 压缩编码在内部，无法原地修改。本次补齐了缺失的生成器 `scripts/shortcuts/build_receipt_shortcut.py`（此前 `双击自动记账.shortcut` 是直接提交的二进制，改标识即无法再生），三个快捷指令均改为「脚本生成 → `shortcuts sign --mode anyone` 签名」产出。
+  7. **自动续签参数化**：`TEAM_ID` / `DEVICE_ID` 不再写死在脚本里，改由 git 忽略的 `scripts/auto_resign.conf` 提供（模板 `auto_resign.conf.example`），同名环境变量可覆盖；未配置时 `--check` / `--force` 直接报错退出。LaunchAgent 标签 `com.yusir.lovetool.auto-resign`，状态与日志目录 `LoveToolAutoResign`。旧任务已卸载，旧状态/日志目录已迁移（保留 `expiry_epoch`，避免触发一次不必要的续签）。
+* **架构与功能同步说明**：已更新 `docs/ARCHITECTURE.md` 的目录结构树、1.1 项目定位、1.2 技术栈链接、4.13 自动续签、4.15 工具箱首页（新增工具注册表说明）、4.16 组件与深链标识，并新增 **4.18 LoveTool 整体重构**。`AGENTS.md` 已重写，新增《命名约定》一节说明哪些标识已统一、哪些历史包袱（`CategoryAssets/` 与 `account-type-*` 图标素材）故意保留，以及改名时的连带项。`docs/CHANGELOG.md` 旧条目中的旧名按历史原样保留。
+* **验证结果**：
+  * 编译：`xcodebuild -scheme LoveTool -destination 'platform=iOS Simulator,name=iPhone 16' build` **成功**。
+  * 单元测试：**137 项全部通过**（重构前 142 项，差额 5 项是随被删代码一并移除的 `ICostMigrationImporterTests` 与 `PersistentStoreRepairTests`）。
+  * UI 测试：54 项中 **10 项失败**。已在 `main`（`1caf3e7`，独立 worktree）用同样条件（先 `simctl erase` 清模拟器）复现，**确认全部为既有失败，与本次重构无关**：`MemoryAtlasUITests/test00DraggingKeepsLabelOffsetsAndGlobeRemainsResponsive`、`MemoryDeviceUITests/test01PhysicalGlobeGesturesViewPersistenceAndPerformance`、`MemoryUITests/{test02SameCityGroupsGesturesTabPreservationAndReset,test05DateAndStoryForm}`、`GrowthUITests/{testExperienceChatCitationReviewAndRelaunch,testNetworkErrorRetryAndLongTextLayout}`、`GrowthShortcutDeviceUITests/testHeadlessShortcutWithSyntheticExperience`、`QuickEntryUITests/{testInstalledShortcutStartsInteractiveFlow,testInstalledShortcutCancelDoesNotRecord,testQuickEntrySheetZeroAmountRecord}`。成因主要是模拟器环境依赖（真实系统快捷指令导入、Metal 地球手势精度、日期选择器定位）。**这些既有失败尚未修复**，按 `AGENTS.md` 第 2 条第 4 款记录在案，未算作通过。
+  * 新快捷指令：`QuickEntryUITests/testDefaultLedgerSettingAndBundledShortcutShare`（验证包内 `.shortcut` 可经分享面板导入系统快捷指令）在清空模拟器后**单独运行通过**。
+  * launchd：新任务 `com.yusir.lovetool.auto-resign` 已加载并指向新路径，加载时运行一次退出码 0，日志记录 `Signing remains valid until 2026-12-15 23:24:45; no renewal needed.`；`--status` 正确读出迁移后的状态。
+* **待用户手动完成**：GitHub 仓库改名 `MeowLedger` → `LoveTool`；新 Bundle ID 首次安装需在 iPhone「设置 → 通用 → VPN 与设备管理」重新信任证书；手机上的旧 app 可自行卸载；随手记导出数据后交由 AI 导入。
 
 ---
 

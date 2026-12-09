@@ -1,4 +1,4 @@
-# 爱情工具箱（LedgerReplica）
+# 爱情工具箱（LoveTool）
 
 使用 SwiftUI 与 SwiftData 构建的 iOS 生活工具，首页提供记账、回忆和改进自己。
 
@@ -9,7 +9,7 @@
 - 回忆：地图、地球、照片与编辑，回忆素材保存在本机。
 - 改进自己：经验文本导入、本地检索、基于来源的对话与确认后保存复盘。
 - 语音快捷指令和中号桌面组件：确认文字后提问，展示最近成功回答的精简建议。
-- 导入与同步：通用归档／表格导入、幂等校验、导入撤回保护，以及局域网同步。
+- 导入与同步：随手记表格导入、幂等校验、导入撤回保护，以及局域网同步。
 
 ## 数据边界
 
@@ -23,8 +23,8 @@
 
 ```bash
 xcodegen generate
-xcodebuild -project LedgerReplica.xcodeproj -scheme LedgerReplica \
-  -destination 'platform=iOS Simulator,name=iPhone 16 Pro' test
+xcodebuild -project LoveTool.xcodeproj -scheme LoveTool \
+  -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
 模拟器名称请使用本机实际已安装设备。测试使用合成数据；不读取开发者 Downloads 中的真实账单。实际真机 UI 验证限制记录在 [变更记录](docs/CHANGELOG.md)。
@@ -34,6 +34,13 @@ xcodebuild -project LedgerReplica.xcodeproj -scheme LedgerReplica \
 Personal Team 安装需在 Xcode 选择自己的团队，并配置主应用和小组件的共享容器权限。
 
 `scripts/auto_resign.sh` 在描述文件临近到期且手机可达时构建、校验并覆盖安装，保留现有数据容器。手机不可达时等待后续检查；构建或安装失败会通知。
+
+首次使用需先配置机器相关信息（团队 ID 与设备 UDID），该文件不会提交到仓库：
+
+```bash
+cp scripts/auto_resign.conf.example scripts/auto_resign.conf
+# 编辑填入 TEAM_ID 与 DEVICE_ID
+```
 
 ```bash
 ./scripts/install_auto_resign.sh --install

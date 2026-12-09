@@ -1,0 +1,10 @@
+# Copy to scripts/auto_resign.conf and fill in. That file is git-ignored.
+#
+# TEAM_ID   Apple Developer team id (10 characters), from Xcode ▸ Signing & Capabilities.
+# DEVICE_ID The paired iPhone's UDID, from `xcrun devicectl list devices`.
+#
+# Environment variables of the same name (LOVETOOL_AUTO_RESIGN_TEAM_ID /
+# LOVETOOL_AUTO_RESIGN_DEVICE_ID) override these values.
+
+LOVETOOL_AUTO_RESIGN_TEAM_ID=
+LOVETOOL_AUTO_RESIGN_DEVICE_ID=

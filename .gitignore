@@ -23,3 +23,6 @@ xcuserdata/
 # Editor & temporary files
 *.swp
 *~
+
+# Machine-specific auto-resign config (contains personal identifiers)
+auto_resign.conf

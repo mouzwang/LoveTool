@@ -1,6 +1,7 @@
 # 爱情工具箱（LoveTool）整体重构方案
 
-> **状态**：待执行（已获用户批准，尚未动手）
+> **状态**：阶段 0–5 已执行完毕（2026-12-09）。阶段 6（真机验证）与阶段 7（远程改名、删旧目录、清理 `ni/work/`）**尚未执行**。
+> 落地结论已沉淀进 `docs/ARCHITECTURE.md` 4.18 与 `docs/CHANGELOG.md` 2026-12-09 条目。
 > **批准日期**：2026-12-09
 > **用户决策**：
 > 1. 一起重构（结构重整 + 引入工具注册表）
@@ -194,13 +195,13 @@ enum ToolRegistry {
 
 每个阶段结束必须能编译通过（`xcodebuild ... build`），失败不进入下一阶段。
 
-### 阶段 0：准备
-- [ ] 在 `love-tool` 建分支 `refactor/lovetool`（从 `main`）
-- [ ] 复核第一节基线数据（文件数、标识位置）
-- [ ] 确认 Xcode 账号 / Personal Team `KXXSZPWFTF` 仍有效
-- [ ] **提醒用户**：改 Bundle ID 后手机上会是全新 app，需要重新信任证书
+### 阶段 0：准备 ✅
+- [x] 在 `love-tool` 建分支 `refactor/lovetool`（从 `main`）
+- [x] 复核第一节基线数据（文件数、标识位置）
+- [x] 确认 Xcode 账号 / Personal Team `KXXSZPWFTF` 仍有效
+- [x] **提醒用户**：改 Bundle ID 后手机上会是全新 app，需要重新信任证书
 
-### 阶段 1：工程与 target 改名（不移动文件）
+### 阶段 1：工程与 target 改名（不移动文件） ✅
 - [ ] `project.yml`：`name: LoveTool`，3 个 target 改名，bundle id、`PRODUCT_NAME`、
   `TEST_HOST`、`TEST_TARGET_NAME`、scheme、entitlements 路径全部改
 - [ ] 目录 `LedgerReplica/` → `LoveTool/`、`LedgerReplicaTests/` → `LoveToolTests/`、
@@ -210,7 +211,7 @@ enum ToolRegistry {
 - [ ] 16 个测试文件 `@testable import LedgerReplica` → `LoveTool`
 - [ ] `xcodegen generate` + 编译验证
 
-### 阶段 2：运行时标识改名
+### 阶段 2：运行时标识改名 ✅
 - [ ] App Group：`group.com.yusir.ledgerreplica.growth` → `group.com.yusir.lovetool`（5 处）
 - [ ] URL Scheme：`ledgerreplica://` → `lovetool://`（Info.plist + 3 处 Swift）
 - [ ] Bonjour：`_ledgerreplica._tcp` → `_lovetool._tcp`（Info.plist + BonjourSync.swift）
@@ -220,7 +221,7 @@ enum ToolRegistry {
 - [ ] 重新生成 3 个 `.shortcut`（`scripts/shortcuts/build_growth_shortcut.py`）
 - [ ] 编译验证
 
-### 阶段 3：结构重整 + 工具注册表
+### 阶段 3：结构重整 + 工具注册表 ✅
 - [ ] 建 `Core/`，把 `DesignSystem/AppTheme.swift`、`Data/`、`DatabaseProvider` 归位
 - [ ] `Features/Ledger/` 下建 6 个子目录，`git mv` 7 个旧目录进去
 - [ ] `Features/Root/` → `Features/Toolbox/`，文件名对齐类型名
@@ -228,7 +229,7 @@ enum ToolRegistry {
 - [ ] 3 个工具各写一个 `XxxTool: ToolboxTool` 适配器
 - [ ] 编译 + 跑全部单元测试
 
-### 阶段 4：死代码清理
+### 阶段 4：死代码清理 ✅
 - [ ] 删 `qa/`（30M 截图，17 个文件）
 - [ ] 删 `Migration/ICostMigrationImporter.swift` + `LedgerReplicaTests/ICostMigrationImporterTests.swift`
       ✅ 已确认删除。连带清理 `AppBootstrapper.swift` 里的调用与 import
@@ -246,7 +247,7 @@ enum ToolRegistry {
 - [ ] `design-qa.md`：归档或删（其参考图在 `ni/work/`，重构后路径失效）
 - [ ] 编译 + 全部测试
 
-### 阶段 5：脚本与文档
+### 阶段 5：脚本与文档 ✅
 - [ ] `scripts/auto_resign.sh`：`SCHEME`、`BUNDLE_ID`、`APP_PATH` 默认值改名；
   `DEVICE_ID` / `TEAM_ID` 改为从环境变量或配置文件读（长期运维需要）
 - [ ] `scripts/install_auto_resign.sh`：标签改 `com.yusir.lovetool.auto-resign`
@@ -266,6 +267,8 @@ enum ToolRegistry {
 - [ ] 真机构建 + 安装到 iPhone
 - [ ] 截图自检工具箱首页、三个工具入口
 - [ ] 验证随手记导入流程可用（用合成测试数据，不导入真实数据）
+
+**阶段 0–5 实际结果（2026-12-09）**：编译成功；单元测试 137/137 通过；UI 测试 54 项中 10 项失败，已在 `main` 用同样条件复现确认全部为既有失败（非本次引入），尚未修复。完整记录见 `docs/CHANGELOG.md` 2026-12-09 条目。
 
 ### 阶段 7：远程与收尾
 - [ ] **提醒用户**在 GitHub 改仓库名 `MeowLedger` → `LoveTool`
