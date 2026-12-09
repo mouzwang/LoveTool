@@ -172,7 +172,7 @@ enum LocalDeviceIdentity {
         #if os(iOS)
         return UIDevice.current.name
         #else
-        return "LedgerReplica"
+        return "LoveTool"
         #endif
     }
 

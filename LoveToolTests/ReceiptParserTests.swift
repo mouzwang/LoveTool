@@ -1,5 +1,5 @@
 import XCTest
-@testable import LedgerReplica
+@testable import LoveTool
 
 final class ReceiptParserTests: XCTestCase {
 

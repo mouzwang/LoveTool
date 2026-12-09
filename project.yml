@@ -1,4 +1,4 @@
-name: LedgerReplica
+name: LoveTool
 options:
   bundleIdPrefix: com.yusir
   deploymentTarget:
@@ -9,31 +9,31 @@ settings:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_LANGUAGE: zh-Hans
 targets:
-  LedgerReplica:
+  LoveTool:
     type: application
     platform: iOS
     sources:
-      - path: LedgerReplica
+      - path: LoveTool
     resources:
-      - path: LedgerReplica/Resources/MemoryAssets
-      - path: LedgerReplica/CategoryAssets
-      - path: LedgerReplica/Resources/双击自动记账.shortcut
-      - path: LedgerReplica/Resources/问问过去的我.shortcut
-      - path: LedgerReplica/Resources/成长快捷验收.shortcut
+      - path: LoveTool/Resources/MemoryAssets
+      - path: LoveTool/CategoryAssets
+      - path: LoveTool/Resources/双击自动记账.shortcut
+      - path: LoveTool/Resources/问问过去的我.shortcut
+      - path: LoveTool/Resources/成长快捷验收.shortcut
     dependencies:
-      - target: GrowthWidget
+      - target: LoveToolWidget
     attributes:
       SystemCapabilities:
         com.apple.ApplicationGroups.iOS:
           enabled: 1
     entitlements:
-      path: LedgerReplica/LedgerReplica.entitlements
+      path: LoveTool/LoveTool.entitlements
       properties:
         com.apple.security.application-groups: [group.com.yusir.ledgerreplica.growth]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.yusir.ledgerreplica
-        PRODUCT_NAME: LedgerReplica
+        PRODUCT_BUNDLE_IDENTIFIER: com.yusir.lovetool
+        PRODUCT_NAME: LoveTool
         GENERATE_INFOPLIST_FILE: true
         INFOPLIST_KEY_CFBundleDisplayName: 爱情工具箱
         INFOPLIST_KEY_UIFileSharingEnabled: true
@@ -49,52 +49,52 @@ targets:
         MARKETING_VERSION: 0.1.0
     scheme:
       testTargets:
-        - LedgerReplicaTests
-        - LedgerReplicaUITests
-  LedgerReplicaTests:
+        - LoveToolTests
+        - LoveToolUITests
+  LoveToolTests:
     type: bundle.unit-test
     platform: iOS
     sources:
-      - path: LedgerReplicaTests
+      - path: LoveToolTests
       - path: TestSupport
     dependencies:
-      - target: LedgerReplica
+      - target: LoveTool
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.yusir.ledgerreplica.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.yusir.lovetool.tests
         GENERATE_INFOPLIST_FILE: true
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/LedgerReplica.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/LedgerReplica"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/LoveTool.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/LoveTool"
         BUNDLE_LOADER: "$(TEST_HOST)"
-  LedgerReplicaUITests:
+  LoveToolUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - path: LedgerReplicaUITests
+      - path: LoveToolUITests
       - path: TestSupport
     dependencies:
-      - target: LedgerReplica
+      - target: LoveTool
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.yusir.ledgerreplica.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: com.yusir.lovetool.uitests
         GENERATE_INFOPLIST_FILE: true
-        TEST_TARGET_NAME: LedgerReplica
-  GrowthWidget:
+        TEST_TARGET_NAME: LoveTool
+  LoveToolWidget:
     type: app-extension
     platform: iOS
     sources:
-      - path: GrowthWidget
-      - path: LedgerReplica/SharedGrowth
-      - path: LedgerReplica/DesignSystem/AppTheme.swift
+      - path: LoveToolWidget
+      - path: LoveTool/SharedGrowth
+      - path: LoveTool/DesignSystem/AppTheme.swift
     attributes:
       SystemCapabilities:
         com.apple.ApplicationGroups.iOS:
           enabled: 1
     entitlements:
-      path: GrowthWidget/GrowthWidget.entitlements
+      path: LoveToolWidget/LoveToolWidget.entitlements
       properties:
         com.apple.security.application-groups: [group.com.yusir.ledgerreplica.growth]
     info:
-      path: GrowthWidget/Info.plist
+      path: LoveToolWidget/Info.plist
       properties:
         CFBundleDisplayName: 改进自己
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -103,8 +103,8 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.yusir.ledgerreplica.growthwidget
-        PRODUCT_NAME: GrowthWidget
+        PRODUCT_BUNDLE_IDENTIFIER: com.yusir.lovetool.widget
+        PRODUCT_NAME: LoveToolWidget
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: KXXSZPWFTF
         TARGETED_DEVICE_FAMILY: "1"

@@ -15,10 +15,10 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "04CFDEA5766C4226672477B7"
-               BuildableName = "LedgerReplica.app"
-               BlueprintName = "LedgerReplica"
-               ReferencedContainer = "container:LedgerReplica.xcodeproj">
+               BlueprintIdentifier = "03E5F6533DEC8FCF22B92108"
+               BuildableName = "LoveTool.app"
+               BlueprintName = "LoveTool"
+               ReferencedContainer = "container:LoveTool.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -32,10 +32,10 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "04CFDEA5766C4226672477B7"
-            BuildableName = "LedgerReplica.app"
-            BlueprintName = "LedgerReplica"
-            ReferencedContainer = "container:LedgerReplica.xcodeproj">
+            BlueprintIdentifier = "03E5F6533DEC8FCF22B92108"
+            BuildableName = "LoveTool.app"
+            BlueprintName = "LoveTool"
+            ReferencedContainer = "container:LoveTool.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
@@ -44,10 +44,10 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "76C4A6C3FF55E9E6F05FAB0E"
-               BuildableName = "LedgerReplicaTests.xctest"
-               BlueprintName = "LedgerReplicaTests"
-               ReferencedContainer = "container:LedgerReplica.xcodeproj">
+               BlueprintIdentifier = "AC76D25DEEDD1B83340B6ED1"
+               BuildableName = "LoveToolTests.xctest"
+               BlueprintName = "LoveToolTests"
+               ReferencedContainer = "container:LoveTool.xcodeproj">
             </BuildableReference>
          </TestableReference>
          <TestableReference
@@ -55,10 +55,10 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "16D6465BD4211D1AEE863211"
-               BuildableName = "LedgerReplicaUITests.xctest"
-               BlueprintName = "LedgerReplicaUITests"
-               ReferencedContainer = "container:LedgerReplica.xcodeproj">
+               BlueprintIdentifier = "CE2153A1CA8DC4AFA175645E"
+               BuildableName = "LoveToolUITests.xctest"
+               BlueprintName = "LoveToolUITests"
+               ReferencedContainer = "container:LoveTool.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -79,10 +79,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "04CFDEA5766C4226672477B7"
-            BuildableName = "LedgerReplica.app"
-            BlueprintName = "LedgerReplica"
-            ReferencedContainer = "container:LedgerReplica.xcodeproj">
+            BlueprintIdentifier = "03E5F6533DEC8FCF22B92108"
+            BuildableName = "LoveTool.app"
+            BlueprintName = "LoveTool"
+            ReferencedContainer = "container:LoveTool.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
       <CommandLineArguments>
@@ -98,10 +98,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "04CFDEA5766C4226672477B7"
-            BuildableName = "LedgerReplica.app"
-            BlueprintName = "LedgerReplica"
-            ReferencedContainer = "container:LedgerReplica.xcodeproj">
+            BlueprintIdentifier = "03E5F6533DEC8FCF22B92108"
+            BuildableName = "LoveTool.app"
+            BlueprintName = "LoveTool"
+            ReferencedContainer = "container:LoveTool.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
       <CommandLineArguments>

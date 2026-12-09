@@ -1,6 +1,6 @@
 import SQLite3
 import XCTest
-@testable import LedgerReplica
+@testable import LoveTool
 
 final class PersistentStoreRepairTests: XCTestCase {
     func testRepairBacksUpCommittedWALBeforeChangingBalancesAndIsIdempotent() throws {

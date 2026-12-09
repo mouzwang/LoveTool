@@ -1,7 +1,7 @@
 import XCTest
 import UIKit
 import SwiftData
-@testable import LedgerReplica
+@testable import LoveTool
 
 @MainActor final class MemoryTests: XCTestCase {
     private var root: URL!

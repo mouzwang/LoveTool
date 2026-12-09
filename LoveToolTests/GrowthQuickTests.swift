@@ -1,6 +1,6 @@
 import XCTest
 import AppIntents
-@testable import LedgerReplica
+@testable import LoveTool
 
 @MainActor final class GrowthQuickTests: XCTestCase {
     private var store: GrowthStore!

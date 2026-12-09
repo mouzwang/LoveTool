@@ -1,7 +1,7 @@
 import SwiftData
 import UIKit
 import XCTest
-@testable import LedgerReplica
+@testable import LoveTool
 
 @MainActor
 final class TransactionMetadataJournalTests: XCTestCase {

@@ -4,7 +4,7 @@ import os
 import UserNotifications
 
 @main
-struct LedgerReplicaApp: App {
+struct LoveToolApp: App {
     @State private var catalog = TransactionCatalog()
     @State private var composer = TransactionComposer()
     @State private var syncEngine: SyncEngine

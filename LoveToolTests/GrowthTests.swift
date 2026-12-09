@@ -1,7 +1,7 @@
 import XCTest
 import SwiftData
 import CoreFoundation
-@testable import LedgerReplica
+@testable import LoveTool
 
 @MainActor final class GrowthTests: XCTestCase {
     private var root: URL!
