@@ -294,14 +294,23 @@ final class ReceiptParser: Sendable {
             "医院", "诊所", "门诊", "药房", "药店", "大药房", "体检", "挂号"
         ]
 
-        if containsAny(allText, foodKeywords) { return "餐饮" }
-        if containsAny(allText, transportKeywords) { return "交通" }
-        if containsAny(allText, shoppingKeywords) { return "购物" }
-        if containsAny(allText, dailyKeywords) { return "日用" }
-        if containsAny(allText, entertainmentKeywords) { return "娱乐" }
-        if containsAny(allText, medicalKeywords) { return "医疗" }
+        if let meal = ["早餐", "午餐", "晚餐"].first(where: { allText.contains($0) }) { return meal }
+        if allText.contains("座机") { return "座机费" }
+        if allText.contains("话费") { return "手机话费" }
+        if allText.contains("宽带") { return "网费" }
+        if allText.contains("加油") { return "加油" }
+        if allText.contains("停车") { return "停车" }
+        if allText.contains("话剧") { return "话剧" }
+        if containsAny(allText, ["KTV", "ktv", "K歌", "卡拉OK"]) { return "K歌" }
+        if allText.contains("温泉") { return "温泉洗浴" }
+        if containsAny(allText, foodKeywords) { return "食品酒水" }
+        if containsAny(allText, transportKeywords) { return "行车交通" }
+        if containsAny(allText, shoppingKeywords) { return "购物消费" }
+        if containsAny(allText, dailyKeywords) { return "居家生活" }
+        if containsAny(allText, entertainmentKeywords) { return "休闲娱乐" }
+        if containsAny(allText, medicalKeywords) { return "医疗教育" }
 
-        return "餐饮" // Default most frequent
+        return "食品酒水" // Default most frequent
     }
 
     private func containsAny(_ target: String, _ keywords: [String]) -> Bool {

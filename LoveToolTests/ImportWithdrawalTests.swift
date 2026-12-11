@@ -165,4 +165,30 @@ final class ImportWithdrawalTests: XCTestCase {
         XCTAssertEqual(try ModelContext(container).fetch(FetchDescriptor<ImportReceipt>()).first?.statusRaw, "complete")
     }
 
+    func testWithdrawalRestoresApprovedIconOnReusedCategoryWithoutDeletingIt() async throws {
+        let c = try ModelContainer(for: Schema(versionedSchema: LedgerSchemaV4.self), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = c.mainContext
+        let ledger = Ledger(name: "撤回图标", currencyCode: "CNY")
+        let existing = LedgerCategory(sourceIdentifier: "prior-root", name: "食品酒水", kind: .expense,
+                                      systemSymbol: "receipt", colorHex: "27C76F", sortOrder: 0, ledger: ledger)
+        context.insert(ledger); context.insert(existing)
+        try context.save()
+        var source = try SuishoujiParser.parse(data: SuishoujiFixture.workbook(), fileName: "撤回.xlsx")
+        for index in source.accounts.indices { source.accounts[index].confirmed = true }
+        let proposals = try await SuishoujiImporter.proposals(source, ledgerID: ledger.id, container: c)
+        XCTAssertEqual(proposals.map(\.id), [existing.id])
+        let importResult = try await SuishoujiImporter.commit(source, ledgerID: ledger.id, container: c, approvedIcons: Set(proposals))
+        XCTAssertEqual(importResult.updatedIcons, 1)
+        XCTAssertEqual(try ModelContext(c).fetch(FetchDescriptor<LedgerCategory>()).first { $0.id == existing.id }?.systemSymbol, "asset:food_89")
+        try await ImportWithdrawal.withdraw(ImportWithdrawal.preview(receiptID: receiptID(c), container: c), container: c)
+        let fresh = ModelContext(c)
+        let retained = try fresh.fetch(FetchDescriptor<LedgerCategory>())
+        XCTAssertEqual(retained.map(\.id), [existing.id])
+        XCTAssertEqual(retained.first?.systemSymbol, "receipt")
+        XCTAssertEqual(try fresh.fetchCount(FetchDescriptor<LedgerEntry>()), 0)
+        let events = try fresh.fetch(FetchDescriptor<ChangeEvent>())
+        XCTAssertTrue(events.contains { $0.entityID == existing.id && $0.op == .upsert })
+        XCTAssertFalse(events.contains { $0.entityID == existing.id && $0.op == .delete })
+    }
+
 }

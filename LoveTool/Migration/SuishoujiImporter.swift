@@ -143,30 +143,151 @@ enum SuishoujiParser {
     }
 }
 
+struct SuishoujiIconProposal: Identifiable, Hashable, Sendable {
+    let id: UUID
+    let path: String
+    let currentSymbol: String
+    let recommendedAsset: String
+    let kind: EntryKind
+}
+
+struct SuishoujiImportSummary: Sendable {
+    let entryCount: Int
+    let createdCategories: Int
+    let reusedCategories: Int
+    let updatedIcons: Int
+    let genericIcons: Int
+}
+
+struct ImportCategoryIconChange: Codable {
+    let categoryID: UUID
+    let before: String
+    let after: String
+
+    private static let marker = "\ncategory-icon-changes:"
+
+    static func append(_ changes: [Self], to receipt: ImportReceipt) throws {
+        guard !changes.isEmpty else { return }
+        let data = try SyncJSON.encode(changes)
+        receipt.verificationSummary += marker + String(decoding: data, as: UTF8.self)
+    }
+
+    static func read(from receipt: ImportReceipt) throws -> [Self] {
+        guard let range = receipt.verificationSummary.range(of: marker) else { return [] }
+        return try SyncJSON.decode([Self].self, from: Data(receipt.verificationSummary[range.upperBound...].utf8))
+    }
+}
+
+private struct SuishoujiCategoryPlan {
+    struct Item {
+        let path: CategoryPath
+        let existing: LedgerCategory?
+        let asset: String
+
+        var proposal: SuishoujiIconProposal? {
+            guard let existing, Self.legacyDefaults.contains(existing.systemSymbol),
+                  asset != CategorySymbolResolver.importFallback(for: path.kind) else { return nil }
+            let label = [path.parent, path.name].compactMap { $0 }.joined(separator: " / ")
+            return SuishoujiIconProposal(id: existing.id, path: label, currentSymbol: existing.systemSymbol,
+                                         recommendedAsset: asset, kind: path.kind)
+        }
+
+        static let legacyDefaults: Set<String> = ["", "tag", "banknote", "receipt", "plus.circle", "arrow.down.circle"]
+    }
+
+    let items: [Item]
+
+    init(rows: [SuishoujiRow], ledger: Ledger) {
+        let active = ledger.categories
+            .filter { !$0.isArchived && $0.sourceIdentifier != nil }
+            .sorted { lhs, rhs in
+                if lhs.sortOrder != rhs.sortOrder { return lhs.sortOrder < rhs.sortOrder }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }
+        let roots = Dictionary(grouping: active.filter { $0.sourceLevel == 0 && $0.parentSourceIdentifier == nil }) {
+            CategoryPath(kind: $0.kind, parent: nil, name: CategorySymbolResolver.clean($0.name))
+        }
+        let children = Dictionary(grouping: active.filter { $0.sourceLevel == 1 }) {
+            CategoryPath(kind: $0.kind, parent: $0.parentSourceIdentifier, name: CategorySymbolResolver.clean($0.name))
+        }
+
+        var seen = Set<CategoryPath>()
+        var result: [Item] = []
+        for row in rows {
+            let root = Self.rootPath(for: row)
+            let matchedRoot = roots[root]?.first
+            if seen.insert(root).inserted {
+                result.append(Self.item(for: root, existing: matchedRoot))
+            }
+            if let leaf = Self.leafPath(for: row), seen.insert(leaf).inserted {
+                let matchedChild = matchedRoot?.sourceIdentifier.flatMap {
+                    children[CategoryPath(kind: leaf.kind, parent: $0, name: leaf.name)]?.first
+                }
+                result.append(Self.item(for: leaf, existing: matchedChild))
+            }
+        }
+        items = result
+    }
+
+    static func rootPath(for row: SuishoujiRow) -> CategoryPath {
+        CategoryPath(kind: row.kind == .refund ? .expense : row.kind,
+                     parent: nil, name: row.parent.isEmpty ? row.sourceType : row.parent)
+    }
+
+    static func leafPath(for row: SuishoujiRow) -> CategoryPath? {
+        guard !row.category.isEmpty else { return nil }
+        let root = rootPath(for: row)
+        return CategoryPath(kind: root.kind, parent: root.name, name: row.category)
+    }
+
+    private static func item(for path: CategoryPath, existing: LedgerCategory?) -> Item {
+        let asset = CategorySymbolResolver.importAsset(for: path)
+        return Item(path: path, existing: existing, asset: asset)
+    }
+}
+
 enum SuishoujiImporter {
     private struct Result {
-        let count: Int
+        let summary: SuishoujiImportSummary
         let groups: [UUID: String]
         let envelopes: [ChangeEnvelope]
     }
+
     @MainActor
-    static func commit(_ preview: SuishoujiPreview, ledgerID: UUID, container: ModelContainer) async throws -> Int {
+    static func proposals(_ preview: SuishoujiPreview, ledgerID: UUID, container: ModelContainer) async throws -> [SuishoujiIconProposal] {
+        try await Task.detached(priority: .userInitiated) {
+            let context = ModelContext(container)
+            guard let ledger = try context.fetch(FetchDescriptor<Ledger>(predicate: #Predicate { $0.id == ledgerID })).first else {
+                throw SuishoujiError.message("目标账本已不存在，请重新选择。")
+            }
+            return SuishoujiCategoryPlan(rows: preview.rows, ledger: ledger).items.compactMap(\.proposal)
+        }.value
+    }
+
+    @MainActor
+    static func commit(
+        _ preview: SuishoujiPreview, ledgerID: UUID, container: ModelContainer,
+        approvedIcons: Set<SuishoujiIconProposal> = []
+    ) async throws -> SuishoujiImportSummary {
         let result = try await Task.detached(priority: .userInitiated) {
-            try write(preview, ledgerID: ledgerID, container: container)
+            try write(preview, ledgerID: ledgerID, container: container, approvedIcons: approvedIcons)
         }.value
         for (id, group) in result.groups { AccountGroupStore.set(group, for: id) }
         for envelope in result.envelopes { ChangeJournal.notifyLocalHandlers(envelope) }
-        return result.count
+        return result.summary
     }
     /// A separate context with autosave disabled makes cancellation and failures all-or-nothing.
-    private static func write(_ preview: SuishoujiPreview, ledgerID: UUID, container: ModelContainer) throws -> Result {
+    private static func write(
+        _ preview: SuishoujiPreview, ledgerID: UUID, container: ModelContainer, approvedIcons: Set<SuishoujiIconProposal>
+    ) throws -> Result {
         guard preview.isReady else { throw SuishoujiError.message("请先解决文件问题，并逐个确认账户。") }
         let context = ModelContext(container)
         context.autosaveEnabled = false
         let digest = preview.digest
         guard try context.fetch(FetchDescriptor<ImportReceipt>(predicate: #Predicate { $0.archiveSHA256 == digest && $0.statusRaw != "withdrawn" })).isEmpty else { throw SuishoujiError.message("这个文件已经导入过，无需重复导入。") }
         guard let ledger = try context.fetch(FetchDescriptor<Ledger>(predicate: #Predicate { $0.id == ledgerID })).first else { throw SuishoujiError.message("目标账本已不存在，请重新选择。") }
-        var accounts: [String: Account] = [:], categories: [String: LedgerCategory] = [:]
+        var accounts: [String: Account] = [:]
+        var categories: [CategoryPath: LedgerCategory] = [:]
         var entries: [LedgerEntry] = []
         var envelopes: [ChangeEnvelope] = []
         let receipt = ImportReceipt(sourceBundleIdentifier: "suishouji", sourceRealmSHA256: digest, archiveSHA256: digest, archiveFileName: preview.fileName, format: "suishouji.xlsx.v2", statusRaw: "complete", sourceRecordCount: preview.rows.count, importedEntryCount: preview.rows.count, importedAccountCount: preview.accounts.count, verificationSummary: "全部行通过；逐账户确认；余额与分录校验通过")
@@ -180,17 +301,50 @@ enum SuishoujiImporter {
                 context.insert(account)
                 accounts[review.sourceName] = account
             }
-            func category(_ name: String, kind: EntryKind, parent: LedgerCategory? = nil) -> LedgerCategory {
-                let key = "\(kind.rawValue):\(parent?.sourceIdentifier ?? "root"):\(name)"
-                if let value = categories[key] { return value }
-                let value = LedgerCategory(sourceIdentifier: prefix + key, parentSourceIdentifier: parent?.sourceIdentifier, sourceLevel: parent == nil ? 0 : 1, name: name, kind: kind, systemSymbol: kind == .income ? "banknote" : "tag", colorHex: kind == .income ? "F66052" : "27C76F", sortOrder: categories.count, ledger: ledger)
-                context.insert(value); categories[key] = value
-                return value
+            let plan = SuishoujiCategoryPlan(rows: preview.rows, ledger: ledger)
+            var created: [LedgerCategory] = []
+            var updated: [LedgerCategory] = []
+            var iconChanges: [ImportCategoryIconChange] = []
+            var genericIconCount = 0
+            for item in plan.items {
+                let path = item.path
+                let category: LedgerCategory
+                if let existing = item.existing {
+                    category = existing
+                    if let proposal = item.proposal, approvedIcons.contains(proposal) {
+                        let newSymbol = "asset:\(proposal.recommendedAsset)"
+                        iconChanges.append(ImportCategoryIconChange(categoryID: category.id, before: category.systemSymbol, after: newSymbol))
+                        category.systemSymbol = newSymbol
+                        updated.append(category)
+                    }
+                } else {
+                    let parentID = path.parent.flatMap {
+                        categories[CategoryPath(kind: path.kind, parent: nil, name: $0)]?.sourceIdentifier
+                    }
+                    // The prefix gives withdrawal ownership without encoding display names in IDs.
+                    category = LedgerCategory(
+                        sourceIdentifier: prefix + "category:\(created.count)", parentSourceIdentifier: parentID,
+                        sourceLevel: path.parent == nil ? 0 : 1, name: path.name, kind: path.kind,
+                        systemSymbol: "asset:\(item.asset)", colorHex: LedgerCategorySeeder.color(for: path.kind),
+                        sortOrder: Int.max, ledger: ledger
+                    )
+                    context.insert(category)
+                    created.append(category)
+                }
+                categories[path] = category
+                if path.kind == .expense || path.kind == .income {
+                    let icon = CategorySymbolResolver.icon(for: path.name, parentName: path.parent,
+                        sourceIdentifier: category.sourceIdentifier, storedSymbol: category.systemSymbol, kind: path.kind)
+                    if icon.assetName == CategorySymbolResolver.importFallback(for: path.kind)
+                        || (icon.assetName == nil && SuishoujiCategoryPlan.Item.legacyDefaults.contains(category.systemSymbol)) {
+                        genericIconCount += 1
+                    }
+                }
             }
+            try ImportCategoryIconChange.append(iconChanges, to: receipt)
             for row in preview.rows {
-                let categoryKind: EntryKind = row.kind == .refund ? .expense : row.kind
-                let root = category(row.parent.isEmpty ? row.sourceType : row.parent, kind: categoryKind)
-                let leaf = row.category.isEmpty ? root : category(row.category, kind: categoryKind, parent: root)
+                let path = SuishoujiCategoryPlan.leafPath(for: row) ?? SuishoujiCategoryPlan.rootPath(for: row)
+                guard let leaf = categories[path] else { throw SuishoujiError.message("无法解析流水分类。") }
                 let entry = LedgerEntry(sourceIdentifier: prefix + row.id, categorySourceIdentifier: leaf.sourceIdentifier, kind: row.kind, amountMinor: row.amount, categoryName: leaf.name, accountDisplayText: [accounts[row.account]!.name, row.destination.flatMap { accounts[$0]?.name }].compactMap { $0 }.joined(separator: " → "), note: row.note, occurredAt: row.date, createdAt: row.date, ledger: ledger)
                 context.insert(entry)
                 entries.append(entry)
@@ -200,7 +354,7 @@ enum SuishoujiImporter {
             for account in accounts.values {
                 guard LedgerMath.balanceMinor(for: account) == account.currentBalanceMinor else { throw SuishoujiError.message("账户余额校验失败，未写入数据。") }
             }
-            receipt.importedCategoryCount = categories.count
+            receipt.importedCategoryCount = created.count
             context.insert(receipt)
             // Persist the complete sync journal in the same transaction, and publish only after save.
             let clock = try ChangeJournal.clockState(in: context, deviceID: LocalDeviceIdentity.id)
@@ -217,7 +371,7 @@ enum SuishoujiImporter {
                 snapshot.groupRaw = groups[account.id]
                 record(.account, account.id, try SyncJSON.encode(snapshot))
             }
-            for category in categories.values { record(.category, category.id, try SyncJSON.encode(ChangeJournal.snapshot(for: category))) }
+            for category in created + updated { record(.category, category.id, try SyncJSON.encode(ChangeJournal.snapshot(for: category))) }
             for entry in entries {
                 var snapshot = ChangeJournal.snapshot(for: entry)
                 snapshot.accounts = snapshot.accounts.map { account in var account = account; account.groupRaw = groups[account.id]; return account }
@@ -225,7 +379,10 @@ enum SuishoujiImporter {
             }
             try context.save()
             // Group metadata is stored outside SwiftData; only write it after the transaction succeeds.
-            return Result(count: preview.rows.count, groups: groups, envelopes: envelopes)
+            return Result(summary: SuishoujiImportSummary(
+                entryCount: preview.rows.count, createdCategories: created.count, reusedCategories: categories.count - created.count,
+                updatedIcons: updated.count, genericIcons: genericIconCount
+            ), groups: groups, envelopes: envelopes)
         } catch { context.rollback(); throw error }
     }
 }

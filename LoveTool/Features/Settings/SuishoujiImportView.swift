@@ -13,8 +13,11 @@ struct SuishoujiImportView: View {
     @State private var choosing = false
     @State private var busy = false
     @State private var error: String?
-    @State private var imported: Int?
+    @State private var imported: SuishoujiImportSummary?
     @State private var confirmImport = false
+    @State private var iconProposals: [SuishoujiIconProposal] = []
+    @State private var reviewsIcons = false
+    @State private var managesIcons = false
 
     private var conflictingNames: [String] {
         let names = Set(existingAccounts.filter { $0.ledger?.id == ledgerID }.map(\.name))
@@ -28,11 +31,23 @@ struct SuishoujiImportView: View {
                 Section {
                     Label("导入完成", systemImage: "checkmark.circle.fill")
                         .font(.title2.bold()).foregroundStyle(AppTheme.expense)
-                    Text("已导入 \(imported) 条账目")
+                    Text("已导入 \(imported.entryCount) 条账目")
                         .accessibilityIdentifier("import-success")
                     let targetLedgerName = ledgers.first(where: { $0.id == ledgerID })?.name ?? "目标账本"
                     Text("已成功导入至【\(targetLedgerName)】，账户、分类和流水已保存，可返回对应账本与资产查看。")
                         .foregroundStyle(.secondary)
+                }
+                Section("分类匹配") {
+                    LabeledContent("新建分类", value: "\(imported.createdCategories) 个")
+                    LabeledContent("复用已有分类", value: "\(imported.reusedCategories) 个")
+                    LabeledContent("补配图标", value: "\(imported.updatedIcons) 个")
+                        .accessibilityIdentifier("import-updated-icons")
+                    LabeledContent("使用通用图标", value: "\(imported.genericIcons) 个")
+                    Button { managesIcons = true } label: {
+                        Label("管理分类图标", systemImage: "square.grid.2x2")
+                            .foregroundStyle(AppTheme.blue)
+                    }
+                        .accessibilityIdentifier("import-manage-icons")
                 }
                 Section { Button("继续导入其他文件") { self.imported = nil; preview = nil } }
             } else {
@@ -60,6 +75,15 @@ struct SuishoujiImportView: View {
             case .success(let url): load(url)
             case .failure(let failure): error = failure.localizedDescription
             }
+        }
+        .sheet(isPresented: $reviewsIcons) {
+            SuishoujiIconReviewSheet(proposals: iconProposals, entryCount: preview?.rows.count ?? 0) { selection in
+                reviewsIcons = false
+                commit(approvedIcons: selection)
+            }
+        }
+        .sheet(isPresented: $managesIcons) {
+            CategorySettingsView(kind: .expense, ledgerID: ledgerID)
         }
         .confirmationDialog("确认将 \(preview?.rows.count ?? 0) 条账目导入所选账本？", isPresented: $confirmImport, titleVisibility: .visible) {
             Button("确认完成导入") { commit() }
@@ -152,7 +176,7 @@ struct SuishoujiImportView: View {
                 }
             } header: { Text("账户确认 \(value.accounts.filter(\.confirmed).count)/\(value.accounts.count)") }
             Section {
-                Button("确认导入 \(value.rows.count) 条账目") { confirmImport = true }
+                Button("确认导入 \(value.rows.count) 条账目", action: prepareConfirmation)
                     .disabled(!value.isReady || ledgerID == nil || !conflictingNames.isEmpty)
                     .accessibilityIdentifier("import-submit")
                 if !value.isReady { Text("请逐个打开账户，核对名称、分组与余额后确认。账户名称不能重复。") .font(.caption).foregroundStyle(.secondary) }
@@ -194,18 +218,121 @@ struct SuishoujiImportView: View {
         }
     }
 
-    private func commit() {
+    private func prepareConfirmation() {
+        guard let preview, let ledgerID else { return }
+        busy = true
+        error = nil
+        Task {
+            do {
+                iconProposals = try await SuishoujiImporter.proposals(preview, ledgerID: ledgerID, container: context.container)
+                if iconProposals.isEmpty { confirmImport = true }
+                else { reviewsIcons = true }
+            } catch {
+                self.error = error.localizedDescription
+            }
+            busy = false
+        }
+    }
+
+    private func commit(approvedIcons: Set<SuishoujiIconProposal> = []) {
         guard let preview, let ledgerID else { return }
         busy = true; error = nil
         Task {
             // Allow the progress indicator to render before the local transaction begins.
             try? await Task.sleep(for: .milliseconds(100))
             do {
-                imported = try await SuishoujiImporter.commit(preview, ledgerID: ledgerID, container: context.container)
+                imported = try await SuishoujiImporter.commit(preview, ledgerID: ledgerID, container: context.container, approvedIcons: approvedIcons)
                 catalog.refresh(from: context)
                 await GlobalSearchEngine.shared.invalidate()
             } catch { self.error = error.localizedDescription }
             busy = false
+        }
+    }
+}
+
+private struct SuishoujiIconReviewSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: Set<SuishoujiIconProposal> = []
+    let proposals: [SuishoujiIconProposal]
+    let entryCount: Int
+    let onConfirm: (Set<SuishoujiIconProposal>) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("将导入 \(entryCount) 条账目。勾选要补配的分类。")
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Button("全选") { selected = Set(proposals) }
+                            .accessibilityIdentifier("import-icons-select-all")
+                            .disabled(selected.count == proposals.count)
+                        Spacer()
+                        Text("已选 \(selected.count) 项").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("全不选") { selected.removeAll() }
+                            .accessibilityIdentifier("import-icons-select-none")
+                            .disabled(selected.isEmpty)
+                    }
+                    .buttonStyle(.borderless)
+                }
+                Section("为以下已有分类补配图标") {
+                    ForEach(proposals) { proposal in
+                        let isSelected = selected.contains(proposal)
+                        Button {
+                            if isSelected { selected.remove(proposal) }
+                            else { selected.insert(proposal) }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(proposal.path)
+                                    HStack(spacing: 10) {
+                                        image(asset: nil, symbol: proposal.currentSymbol.isEmpty
+                                              ? CategorySymbolResolver.defaultSymbol(for: proposal.kind) : proposal.currentSymbol, caption: "当前")
+                                        Image(systemName: "arrow.right")
+                                            .font(.caption)
+                                            .foregroundStyle(AppTheme.secondaryText)
+                                        image(asset: proposal.recommendedAsset, symbol: "tag", caption: "推荐")
+                                    }
+                                }
+                                Spacer()
+                                Image(systemName: isSelected ? "checkmark.square.fill" : "square")
+                                    .font(.title3)
+                                    .foregroundStyle(isSelected ? AppTheme.blue : AppTheme.secondaryText)
+                            }
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(isSelected ? AppTheme.blue.opacity(0.08) : Color.white)
+                        .accessibilityValue(isSelected ? "已勾选" : "未勾选")
+                        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                        .accessibilityIdentifier("import-icon-proposal-\(proposal.path)")
+                    }
+                }
+            }
+            .navigationTitle("补配分类图标")
+            .navigationBarTitleDisplayMode(.inline)
+            .tint(AppTheme.blue)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("确认完成导入") { onConfirm(selected) }
+                        .fontWeight(.semibold)
+                        .accessibilityIdentifier("import-icons-confirm")
+                }
+            }
+        }
+    }
+
+    private func image(asset: String?, symbol: String, caption: String) -> some View {
+        HStack(spacing: 5) {
+            CategoryIconView(assetName: asset, systemSymbol: symbol)
+                .font(.system(size: 19))
+                .frame(width: 24, height: 24)
+                .foregroundStyle(.primary)
+                .accessibilityHidden(true)
+            Text(caption).font(.caption).foregroundStyle(.secondary)
         }
     }
 }

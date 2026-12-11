@@ -854,6 +854,7 @@ private struct AITransactionCardView: View {
                 TransactionCategoryIconView(
                     categoryName: snapshot.categoryName,
                     sourceIdentifier: snapshot.categorySourceIdentifier,
+                    ledgerID: snapshot.ledgerID,
                     kind: snapshot.kind
                 )
                 .frame(width: 32, height: 32)
@@ -1466,6 +1467,7 @@ private struct AIBatchTransactionCardView: View {
                         TransactionCategoryIconView(
                             categoryName: snapshot.categoryName,
                             sourceIdentifier: snapshot.categorySourceIdentifier,
+                            ledgerID: snapshot.ledgerID,
                             kind: snapshot.kind
                         )
                         .frame(width: 26, height: 26)

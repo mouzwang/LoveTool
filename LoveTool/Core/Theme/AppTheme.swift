@@ -6,6 +6,8 @@ enum AppTheme {
     static let destructive = Color(hex: "F66052")
     static let expense = Color(hex: "27C76F")
     static let income = Color(hex: "F66052")
+    static let expenseIcon = Color(hex: "148148")
+    static let incomeIcon = Color(hex: "C44A42")
     static let transfer = Color(hex: "F7B91D")
     static let canvas = Color(hex: "F5F5F6")
     static let secondaryText = Color(hex: "8D8D92")

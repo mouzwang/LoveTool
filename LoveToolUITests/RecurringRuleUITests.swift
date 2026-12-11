@@ -16,7 +16,7 @@ final class RecurringRuleUITests: XCTestCase {
         capture(app, "Recurring-edit-preserves-category")
         let category = app.descendants(matching: .any).matching(identifier: "recurring_category_picker").firstMatch
         XCTAssertTrue(category.waitForExistence(timeout: 5))
-        XCTAssertTrue(category.label.contains("住房") || (category.value as? String)?.contains("住房") == true, category.debugDescription)
+        XCTAssertTrue(category.label.contains("居家生活") || (category.value as? String)?.contains("居家生活") == true, category.debugDescription)
         app.buttons["取消"].tap()
 
         pending.tap()

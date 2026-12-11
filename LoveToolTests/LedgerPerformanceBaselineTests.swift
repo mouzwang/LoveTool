@@ -506,7 +506,7 @@ extension LedgerPerformanceBaselineTests {
         XCTAssertFalse(catalog.isReady)
         let defaults = QuickEntrySheet.defaults(kind: .expense, catalog: catalog, ledgerManager: manager, in: context)
         XCTAssertEqual(defaults.accountID, account.id)
-        XCTAssertEqual(defaults.category?.name, "餐饮")
+        XCTAssertEqual(defaults.category?.name, "食品酒水")
     }
 
     func testAIQueryPreservesLedgerStatusDateAndTimestampTieOrder() throws {
@@ -743,7 +743,7 @@ extension LedgerPerformanceBaselineTests {
         XCTAssertEqual(data.accounts.count, LedgerPerformanceFixture.accountCount)
         XCTAssertEqual(Set(data.accounts.map(\.group)), Set(AccountGroup.allCases))
         XCTAssertEqual(Set(data.accounts.map(\.currencyCode)), ["CNY", "USD", "HKD"])
-        XCTAssertEqual(try context.fetchCount(FetchDescriptor<LedgerCategory>()), 57)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<LedgerCategory>()), 486)
         XCTAssertGreaterThan(data.busyAccount.postings.count, 2_000)
 
         let monthDescription = "\(monthEntries.count) confirmed entries"
@@ -782,11 +782,11 @@ extension LedgerPerformanceBaselineTests {
             XCTAssertGreaterThan($0.values.reduce(0, +), entries.count)
         }
         let catalog = TransactionCatalog()
-        try measureBaseline("CatalogRefresh", dataset: "3 ledgers, 40 accounts, 57 categories") {
+        try measureBaseline("CatalogRefresh", dataset: "3 ledgers, 40 accounts, 486 categories") {
             catalog.refresh(from: context)
         } verify: { _ in
             XCTAssertEqual(catalog.accounts.count, data.accounts.count)
-            XCTAssertEqual(catalog.roots(kind: .expense, ledgerID: ledger.id).count, 10)
+            XCTAssertEqual(catalog.roots(kind: .expense, ledgerID: ledger.id).count, 14)
         }
         let busyAccountID = data.busyAccount.id
         let originalBusyBalance = data.busyAccount.currentBalanceMinor ?? data.busyAccount.openingBalanceMinor
@@ -851,7 +851,7 @@ extension LedgerPerformanceBaselineTests {
             let response = try JSONSerialization.jsonObject(with: Data(result.payloadJSON.utf8)) as? [String: Any]
             XCTAssertEqual(response?["returned"] as? Int, 20)
         }
-        try measureBaseline("AISystemPrompt", dataset: "3 ledgers, 40 accounts, 57 categories") {
+        try measureBaseline("AISystemPrompt", dataset: "3 ledgers, 40 accounts, 486 categories") {
             ai.systemPrompt()
         } verify: {
             XCTAssertTrue($0.contains(data.busyAccount.name))

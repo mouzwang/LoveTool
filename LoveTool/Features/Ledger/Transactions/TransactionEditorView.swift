@@ -614,7 +614,7 @@ struct TransactionEditorContent: View {
                     if let category = catalog.roots(kind: newValue, ledgerID: selectedLedgerID).first {
                         chooseCategory(category)
                     } else {
-                        categoryName = newValue == .income ? "工资" : "餐饮"
+                        categoryName = "未分类"
                         categorySourceIdentifier = nil
                     }
                 }
@@ -640,7 +640,10 @@ struct TransactionEditorContent: View {
             }
             .sheet(isPresented: $showsCategorySettings) {
                 CategorySettingsView(kind: kind, ledgerID: selectedLedgerID)
-                    .onDisappear { catalog.refresh(from: modelContext) }
+                    .onDisappear {
+                        catalog.refresh(from: modelContext)
+                        applyDefaults()
+                    }
             }
             .sheet(item: $categoryParent) { parent in
                 CategoryChildrenSheet(parent: parent, children: catalog.children(of: parent)) { child in
@@ -722,7 +725,7 @@ struct TransactionEditorContent: View {
                                 CategoryIconView(assetName: category.displayAssetName, systemSymbol: category.displaySymbol)
                                 .font(.system(size: 23, weight: .medium))
                                 .frame(width: 28, height: 28)
-                                .foregroundStyle(selected ? .white : Color(hex: "56585B"))
+                                .foregroundStyle(selected ? Color(hex: "24313B") : Color(hex: "56585B"))
                                 .frame(width: 48, height: 48)
                                 .background(selected ? accent : Color(hex: "ECEDEE"), in: Circle())
                                 if !subcategories.isEmpty {
@@ -760,11 +763,13 @@ struct TransactionEditorContent: View {
                 }
                 .buttonStyle(.tactile)
                 .accessibilityLabel("分类设置")
+                .accessibilityIdentifier("category-settings")
             }
             .padding(.horizontal, 14)
             .padding(.top, 6)
             .padding(.bottom, 8)
         }
+        .accessibilityIdentifier("transaction-category-grid")
         .scrollDismissesKeyboard(.immediately)
     }
 
@@ -886,9 +891,13 @@ struct TransactionEditorContent: View {
     private func applyDefaults() {
         if !catalog.isReady { catalog.refresh(from: modelContext) }
         if accountID == nil { accountID = selectableAccounts.first?.id }
-        if entry == nil, template == nil, (categoryName.isEmpty || selectedCategory == nil) {
-            if let category = visibleCategories.first { chooseCategory(category) }
-            else { categoryName = kind == .income ? "工资" : "餐饮" }
+        if entry == nil, template == nil {
+            if let category = selectedCategory ?? visibleCategories.first {
+                chooseCategory(category)
+            } else {
+                categoryName = "未分类"
+                categorySourceIdentifier = nil
+            }
         }
     }
 
@@ -1671,188 +1680,6 @@ private struct TransactionKeyboardActionKey: View {
     }
 }
 
-private struct CategorySettingsView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
-    @Query(sort: \LedgerCategory.sortOrder) private var categories: [LedgerCategory]
-    let kind: EntryKind
-    let ledgerID: UUID?
-    @State private var editingCategory: LedgerCategory?
-    @State private var isAdding = false
-
-    private var visibleCategories: [LedgerCategory] {
-        categories.filter {
-            !$0.isArchived && $0.kind == kind && $0.sourceLevel == 0
-                && (ledgerID == nil || $0.ledger?.id == ledgerID)
-        }
-    }
-
-    var body: some View {
-        let parentNamesBySourceID: [String: String] = categories.reduce(into: [:]) { result, item in
-            if let sourceID = item.sourceIdentifier, result[sourceID] == nil {
-                result[sourceID] = item.name
-            }
-        }
-        let childCountsByParentID: [String: Int] = categories.reduce(into: [:]) { result, item in
-            guard !item.isArchived,
-                  let parentID = item.parentSourceIdentifier,
-                  ledgerID == nil || item.ledger?.id == ledgerID else { return }
-            result[parentID, default: 0] += 1
-        }
-        return NavigationStack {
-            List {
-                ForEach(visibleCategories) { category in
-                    Button { editingCategory = category } label: {
-                        HStack(spacing: 14) {
-                            let parentName = category.parentSourceIdentifier.flatMap { parentNamesBySourceID[$0] }
-                            let icon = CategorySymbolResolver.icon(
-                                for: category.name,
-                                parentName: parentName,
-                                sourceIdentifier: category.sourceIdentifier,
-                                storedSymbol: category.systemSymbol,
-                                kind: category.kind
-                            )
-                            CategoryIconView(assetName: icon.assetName, systemSymbol: icon.systemSymbol)
-                                .frame(width: 22, height: 22)
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(Color(hex: category.colorHex), in: Circle())
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(category.name).foregroundStyle(.primary)
-                                let count = category.sourceIdentifier.flatMap { childCountsByParentID[$0] } ?? 0
-                                if count > 0 {
-                                    Text("\(count) 个二级分类").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            Image(systemName: "line.3.horizontal")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .buttonStyle(.tactile)
-                    .swipeActions {
-                        Button("停用", role: .destructive) {
-                            category.isArchived = true
-                            try? modelContext.save()
-                        }
-                    }
-                }
-                .onMove(perform: moveCategories)
-            }
-            .navigationTitle("分类设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { EditButton() }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-                ToolbarItem(placement: .bottomBar) {
-                    Button { isAdding = true } label: { Label("新增分类", systemImage: "plus.circle.fill") }
-                }
-            }
-        }
-        .sheet(item: $editingCategory) { category in
-            CategoryEditSheet(category: category)
-        }
-        .sheet(isPresented: $isAdding) {
-            CategoryEditSheet(category: nil, kind: kind, ledger: categories.first(where: { $0.ledger?.id == ledgerID })?.ledger)
-        }
-    }
-
-    private func moveCategories(from offsets: IndexSet, to destination: Int) {
-        var ordered = visibleCategories
-        ordered.move(fromOffsets: offsets, toOffset: destination)
-        for (index, category) in ordered.enumerated() { category.sortOrder = index }
-        try? modelContext.save()
-    }
-}
-
-private struct CategoryEditSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
-    let category: LedgerCategory?
-    let kind: EntryKind
-    let ledger: Ledger?
-
-    @State private var name: String
-    @State private var symbol: String
-    @State private var childName = ""
-
-    init(category: LedgerCategory?, kind: EntryKind? = nil, ledger: Ledger? = nil) {
-        self.category = category
-        self.kind = category?.kind ?? kind ?? .expense
-        self.ledger = category?.ledger ?? ledger
-        _name = State(initialValue: category?.name ?? "")
-        _symbol = State(initialValue: category?.systemSymbol ?? "receipt")
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("一级分类") {
-                    TextField("分类名称", text: $name)
-                    TextField("SF Symbol", text: $symbol)
-                }
-                if let category, category.sourceIdentifier != nil {
-                    Section("新增二级分类") {
-                        TextField("二级分类名称", text: $childName)
-                        Button("添加") { addChild(to: category) }
-                            .disabled(childName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-            }
-            .navigationTitle(category == nil ? "新增分类" : "编辑分类")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存", action: save)
-                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-        }
-    }
-
-    private func save() {
-        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let category {
-            category.name = cleanName
-            category.systemSymbol = UIImage(systemName: symbol) == nil ? "receipt" : symbol
-        } else {
-            modelContext.insert(LedgerCategory(
-                sourceIdentifier: UUID().uuidString,
-                sourceLevel: 0,
-                name: cleanName,
-                kind: kind,
-                systemSymbol: UIImage(systemName: symbol) == nil ? "receipt" : symbol,
-                colorHex: kind == .income ? "F66052" : "27C76F",
-                sortOrder: Int.max,
-                ledger: ledger
-            ))
-        }
-        try? modelContext.save()
-        dismiss()
-    }
-
-    private func addChild(to parent: LedgerCategory) {
-        let cleanName = childName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanName.isEmpty, let parentIdentifier = parent.sourceIdentifier else { return }
-        modelContext.insert(LedgerCategory(
-            sourceIdentifier: UUID().uuidString,
-            parentSourceIdentifier: parentIdentifier,
-            sourceLevel: 1,
-            name: cleanName,
-            kind: parent.kind,
-            systemSymbol: parent.systemSymbol,
-            colorHex: parent.colorHex,
-            sortOrder: Int.max,
-            ledger: parent.ledger
-        ))
-        try? modelContext.save()
-        childName = ""
-    }
-}
-
 private struct CategoryChildrenSheet: View {
     @Environment(\.dismiss) private var dismiss
     let parent: TransactionCategorySnapshot
@@ -1864,6 +1691,20 @@ private struct CategoryChildrenSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
+                Button {
+                    onSelect(parent)
+                    dismiss()
+                } label: {
+                    Label("直接使用此一级分类", systemImage: "checkmark.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 13))
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .accessibilityIdentifier("category-select-parent")
+
                 LazyVGrid(columns: columns, spacing: 18) {
                     ForEach(children) { category in
                         Button {
@@ -1899,7 +1740,7 @@ private struct CategoryChildrenSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(children.count > columns.count * 2 ? [.large] : [.medium, .large])
     }
 }
 

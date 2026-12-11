@@ -707,6 +707,7 @@ private struct TransactionRows: View {
 }
 
 private struct SwipeableTransactionRow: View {
+    @Environment(TransactionCatalog.self) private var catalog
     @State private var offset: CGFloat = 0
     @State private var isDragging = false
     let entry: LedgerEntry
@@ -744,6 +745,7 @@ private struct SwipeableTransactionRow: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityIdentifier("transaction-row")
                 .accessibilityLabel(transactionAccessibilityLabel(formattedAmount: formattedAmount))
+                .accessibilityValue(categoryIconName)
                 .onTapGesture {
                     if offset == 0 {
                         onOpen()
@@ -757,6 +759,13 @@ private struct SwipeableTransactionRow: View {
 
     private func close() {
         withAnimation(.snappy(duration: 0.18)) { offset = 0 }
+    }
+
+    private var categoryIconName: String {
+        guard entry.kind == .expense || entry.kind == .income else { return "" }
+        let icon = catalog.categoryIcon(ledgerID: entry.ledger?.id, sourceID: entry.categorySourceIdentifier,
+                                        name: entry.categoryName, kind: entry.kind)
+        return icon.assetName.flatMap(CategoryIconCatalog.name(for:)) ?? ""
     }
 
     private func transactionAccessibilityLabel(formattedAmount: String) -> String {
@@ -880,6 +889,7 @@ private struct TransactionListView: View {
                 selectedEntry = entry
             } label: {
                 HStack {
+                    TransactionCategoryIconView(entry: entry)
                     VStack(alignment: .leading) {
                         Text(entry.categoryName.isEmpty ? entry.kind.title : entry.categoryName)
                         Text(entry.occurredAt, format: .dateTime.year().month().day().hour().minute())

@@ -28,6 +28,7 @@ enum ImportWithdrawal {
         let entries: [LedgerEntry]
         let accounts: [Account]
         let categories: [LedgerCategory]
+        let iconRestorations: [(category: LedgerCategory, previous: String)]
     }
 
     @MainActor
@@ -72,6 +73,10 @@ enum ImportWithdrawal {
                 for category in current.categories {
                     record(.category, category.id, op: .delete)
                     context.delete(category)
+                }
+                for (category, previous) in current.iconRestorations {
+                    category.systemSymbol = previous
+                    record(.category, category.id, op: .upsert, payload: try SyncJSON.encode(ChangeJournal.snapshot(for: category)))
                 }
                 current.receipt.statusRaw = "withdrawn"
                 current.receipt.verificationSummary = "已撤回：\(Date.now.formatted())；删除 \(current.entries.count) 条流水；保留后续使用或已修改的账户与分类。"
@@ -165,6 +170,13 @@ enum ImportWithdrawal {
             if let key = rule.categorySourceIdentifier, !key.isEmpty { keepCategories.insert(key) }
             else { for category in allCategories where category.ledger?.id == rule.ledger?.id && category.name == rule.categoryName { if let key = category.sourceIdentifier { keepCategories.insert(key) } } }
         }
+        let iconChanges = try ImportCategoryIconChange.read(from: receipt)
+        let changesByID = Dictionary(uniqueKeysWithValues: iconChanges.map { ($0.categoryID, $0) })
+        let iconRestorations: [(LedgerCategory, String)] = allCategories.compactMap { category in
+            guard let change = changesByID[category.id], category.systemSymbol == change.after else { return nil }
+            return (category, change.before)
+        }
+        try append(iconChanges)
         let batchCategories = allCategories.filter { originalCategories[$0.id] != nil || $0.sourceIdentifier?.hasPrefix(prefix) == true }
         for category in allCategories.sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
             let current = ChangeJournal.snapshot(for: category)
@@ -182,7 +194,7 @@ enum ImportWithdrawal {
         let categories = batchCategories.filter { !keepCategories.contains($0.sourceIdentifier ?? "") }
         let fingerprint = SHA256.hash(data: signature).map { String(format: "%02x", $0) }.joined()
         let preview = ImportWithdrawalPreview(receiptID: receiptID, fingerprint: fingerprint, entryCount: entries.count, alreadyRemovedCount: max(0, receipt.importedEntryCount - entries.count), categoryCount: categories.count, retainedCategoryCount: batchCategories.count - categories.count, accounts: impacts.sorted { $0.name < $1.name }, blockers: Array(Set(blockers)).sorted())
-        return Plan(preview: preview, receipt: receipt, entries: entries, accounts: accounts, categories: categories)
+        return Plan(preview: preview, receipt: receipt, entries: entries, accounts: accounts, categories: categories, iconRestorations: iconRestorations)
     }
 
     private static func normalized(_ entry: EntrySnapshot) -> EntrySnapshot {

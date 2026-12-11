@@ -40,10 +40,10 @@ final class MultiLedgerTests: XCTestCase {
         let ledgerCategories = categories.filter { $0.ledger?.id == ledger.id }
 
         XCTAssertFalse(ledgerCategories.isEmpty)
-        XCTAssertTrue(ledgerCategories.contains(where: { $0.name == "餐饮" && $0.kind == .expense }))
-        XCTAssertTrue(ledgerCategories.contains(where: { $0.name == "交通" && $0.kind == .expense }))
-        XCTAssertTrue(ledgerCategories.contains(where: { $0.name == "工资" && $0.kind == .income }))
-        XCTAssertTrue(ledgerCategories.contains(where: { $0.name == "三餐" && $0.parentSourceIdentifier != nil }))
+        XCTAssertTrue(ledgerCategories.contains(where: { $0.name == "食品酒水" && $0.kind == .expense }))
+        XCTAssertTrue(ledgerCategories.contains(where: { $0.name == "行车交通" && $0.kind == .expense }))
+        XCTAssertTrue(ledgerCategories.contains(where: { $0.name == "工资收入" && $0.kind == .income }))
+        XCTAssertTrue(ledgerCategories.contains(where: { $0.name == "午餐" && $0.parentSourceIdentifier != nil }))
     }
 
     func testCrossLedgerTransferKeepsSingleEntryAndIsVisibleInBothLedgers() throws {
@@ -476,7 +476,7 @@ final class MultiLedgerTests: XCTestCase {
         let clonedCategories = allCategories.filter { $0.ledger?.id == clonedLedger.id }
         XCTAssertEqual(sourceCategories.count, clonedCategories.count)
         XCTAssertFalse(clonedCategories.isEmpty)
-        XCTAssertTrue(clonedCategories.contains(where: { $0.name == "餐饮" }))
+        XCTAssertTrue(clonedCategories.contains(where: { $0.name == "食品酒水" }))
 
         // 3. Verify entries are 0 for cloned ledger
         let allEntries = try context.fetch(FetchDescriptor<LedgerEntry>())

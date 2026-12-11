@@ -17,83 +17,26 @@ enum AppBootstrapper {
 
             var ledgerDescriptor = FetchDescriptor<Ledger>()
             ledgerDescriptor.fetchLimit = 1
-            if try context.fetch(ledgerDescriptor).first != nil { return }
-
-            let ledger = Ledger(name: "默认账本", currencyCode: "CNY")
-            context.insert(ledger)
-
-            let expenseCategories = [
-                ("default:expense:food", "餐饮", "fork.knife", "27C76F"),
-                ("default:expense:shopping", "购物", "bag", "27C76F"),
-                ("default:expense:clothing", "服饰", "tshirt", "27C76F"),
-                ("default:expense:daily", "日用", "cart", "27C76F"),
-                ("default:expense:digital", "数码", "iphone", "27C76F"),
-                ("default:expense:housing", "住房", "house", "27C76F"),
-                ("default:expense:transport", "交通", "car", "27C76F"),
-                ("default:expense:entertainment", "娱乐", "gamecontroller", "27C76F"),
-                ("default:expense:medical", "医疗", "cross.case", "27C76F"),
-                ("default:expense:travel", "旅行", "airplane", "27C76F")
-            ]
-            let incomeCategories = [
-                ("default:income:salary", "工资", "banknote", "F66052"),
-                ("default:income:bonus", "奖金", "gift", "F66052"),
-                ("default:income:part-time", "兼职", "briefcase", "F66052"),
-                ("default:income:investment", "投资", "chart.line.uptrend.xyaxis", "F66052"),
-                ("default:income:other", "其他收入", "plus.circle", "F66052")
-            ]
-
-            for (index, item) in expenseCategories.enumerated() {
-                context.insert(
-                    LedgerCategory(
-                        sourceIdentifier: item.0,
-                        name: item.1,
-                        kind: .expense,
-                        systemSymbol: item.2,
-                        colorHex: item.3,
-                        sortOrder: index,
-                        ledger: ledger
-                    )
-                )
+            let existingLedger = try context.fetch(ledgerDescriptor).first
+            let ledger: Ledger
+            if let existingLedger {
+                try LedgerCategorySeeder.refreshPristineDefault(in: context)
+                ledger = existingLedger
+            } else {
+                ledger = Ledger(sourceIdentifier: "lovetool:default", name: "默认账本", currencyCode: "CNY")
+                context.insert(ledger)
+                LedgerCategorySeeder.seedDefaultCategories(for: ledger, in: context)
+                try context.save()
             }
-
-            for (index, item) in incomeCategories.enumerated() {
-                context.insert(
-                    LedgerCategory(
-                        sourceIdentifier: item.0,
-                        name: item.1,
-                        kind: .income,
-                        systemSymbol: item.2,
-                        colorHex: item.3,
-                        sortOrder: index,
-                        ledger: ledger
-                    )
-                )
-            }
-
-            for (index, name) in ["三餐", "零食", "水果", "蔬菜"].enumerated() {
-                context.insert(
-                    LedgerCategory(
-                        sourceIdentifier: "default:expense:food:\(index)",
-                        parentSourceIdentifier: "default:expense:food",
-                        sourceLevel: 1,
-                        name: name,
-                        kind: .expense,
-                        systemSymbol: "fork.knife",
-                        colorHex: "27C76F",
-                        sortOrder: index,
-                        ledger: ledger
-                    )
-                )
-            }
-
-            try context.save()
 
             #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-ui-testing-performance-fixture") {
+            if isUITestingReset, ProcessInfo.processInfo.arguments.contains("-ui-testing-performance-fixture"),
+               ledger.accounts.isEmpty, ledger.entries.isEmpty {
                 try seedPerformanceFixture(in: context, ledger: ledger)
             }
             #endif
 
+            guard existingLedger == nil else { return }
             if isUITestingReset || ProcessInfo.processInfo.arguments.contains("-ui-testing-ai-mock") {
                 let mockProfile = AIProviderProfile(
                     name: "测试模型",

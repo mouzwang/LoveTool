@@ -373,15 +373,9 @@ private struct CategoryChipRow: View {
                             onSelect(cat)
                         } label: {
                             VStack(spacing: 4) {
-                                if let assetName = cat.displayAssetName {
-                                    Image(assetName)
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fit)
-                                        .frame(width: 28, height: 28)
-                                } else {
-                                    Image(systemName: cat.displaySymbol)
-                                        .font(.system(size: 22))
-                                }
+                                CategoryIconView(assetName: cat.displayAssetName, systemSymbol: cat.displaySymbol)
+                                    .font(.system(size: 22))
+                                    .frame(width: 28, height: 28)
                                 Text(cat.name)
                                     .font(.system(size: 11))
                                     .lineLimit(1)

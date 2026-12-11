@@ -109,19 +109,13 @@ actor GlobalSearchEngine {
 
             // 2. Fetch categories once to resolve icons without faulting
             let categories = (try? context.fetch(FetchDescriptor<LedgerCategory>())) ?? []
-            var categoryIconMap: [String: (asset: String?, symbol: String)] = [:]
-            for cat in categories {
+            var categoryIcons = CategoryIconIndex()
+            for category in categories {
                 let icon = CategorySymbolResolver.icon(
-                    for: cat.name,
-                    parentName: nil,
-                    sourceIdentifier: cat.sourceIdentifier,
-                    storedSymbol: cat.systemSymbol,
-                    kind: cat.kind
+                    for: category.name, parentName: nil, sourceIdentifier: category.sourceIdentifier,
+                    storedSymbol: category.systemSymbol, kind: category.kind
                 )
-                categoryIconMap["\(cat.kindRaw):\(cat.name)"] = (icon.assetName, icon.systemSymbol)
-                if let src = cat.sourceIdentifier {
-                    categoryIconMap["id:\(src)"] = (icon.assetName, icon.systemSymbol)
-                }
+                categoryIcons.add(category, icon: icon)
             }
 
             // 3. Fetch all confirmed entries
@@ -152,18 +146,10 @@ actor GlobalSearchEngine {
                 }
 
                 let ledgerName = entry.ledger.flatMap { ledgerMap[$0.id] }
-                let icon = categoryIconMap["\(entry.kindRaw):\(entry.categoryName)"]
-                    ?? (entry.categorySourceIdentifier.flatMap { categoryIconMap["id:\($0)"] })
-                    ?? {
-                        let res = CategorySymbolResolver.icon(
-                            for: entry.categoryName,
-                            parentName: nil,
-                            sourceIdentifier: entry.categorySourceIdentifier,
-                            storedSymbol: "",
-                            kind: entry.kind
-                        )
-                        return (res.assetName, res.systemSymbol)
-                    }()
+                let icon = categoryIcons.icon(
+                    ledgerID: entry.ledger?.id, sourceID: entry.categorySourceIdentifier,
+                    name: entry.categoryName, kind: entry.kind
+                )
 
                 let accountText = entry.accountDisplayText ?? ""
                 let amountWhole = entry.amountMinor / 100
@@ -199,8 +185,8 @@ actor GlobalSearchEngine {
                     accountDisplayText: accountText,
                     note: entry.note,
                     ledgerName: ledgerName,
-                    iconAsset: icon.asset,
-                    iconSymbol: icon.symbol,
+                    iconAsset: icon.assetName,
+                    iconSymbol: icon.systemSymbol,
                     timeText: date.formatted(date: .omitted, time: .shortened),
                     amountFormattedText: amountText,
                     originalAmountFormattedText: origText,
@@ -332,17 +318,15 @@ struct SearchResultRow: View {
                 if item.kind == .expense || item.kind == .income {
                     CategoryIconView(
                         assetName: item.iconAsset,
-                        systemSymbol: item.iconSymbol,
-                        renderingMode: .template
+                        systemSymbol: item.iconSymbol
                     )
                     .font(.system(size: 28))
-                    .foregroundStyle(item.kind == .expense ? AppTheme.expense : AppTheme.income)
+                    .foregroundStyle(item.kind == .expense ? AppTheme.expenseIcon : AppTheme.incomeIcon)
                 } else {
                     TransactionKindIconView(kind: item.kind)
                 }
             }
             .frame(width: 28, height: 28)
-            .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -553,6 +537,8 @@ struct GlobalSearchView: View {
                                                 SearchResultRow(item: item)
                                             }
                                             .buttonStyle(.plain)
+                                            .accessibilityIdentifier("global-search-result")
+                                            .accessibilityValue(item.iconAsset.flatMap(CategoryIconCatalog.name(for:)) ?? "")
 
                                             if item.id != section.items.last?.id {
                                                 Divider().padding(.leading, 54)

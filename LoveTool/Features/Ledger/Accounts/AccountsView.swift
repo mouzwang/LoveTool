@@ -932,6 +932,7 @@ struct AccountPostingItem: Identifiable, Sendable {
     let isPositive: Bool
     let refundedMinor: Int64
     let sourceIdentifier: String?
+    let ledgerID: UUID?
     let originalAmountText: String?
     let discountText: String?
 }
@@ -1123,6 +1124,7 @@ enum AccountPostingsSectionBuilder {
                         isPositive: posting.amountMinor > 0,
                         refundedMinor: refunded,
                         sourceIdentifier: entry?.categorySourceIdentifier,
+                        ledgerID: entry?.ledger?.id,
                         originalAmountText: originalAmountText,
                         discountText: discountText
                     )
@@ -1558,6 +1560,7 @@ private struct AccountPostingRow: View {
             TransactionCategoryIconView(
                 categoryName: item.categoryName,
                 sourceIdentifier: item.sourceIdentifier,
+                ledgerID: item.ledgerID,
                 kind: item.kind
             )
             VStack(alignment: .leading, spacing: 3) {

@@ -135,6 +135,52 @@ final class SuishoujiImportUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["测试现金"].exists)
     }
 
+    func testConfirmOptionalIconsAndOpenCategoryManagement() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-reset", "-ui-testing-import-icon-fixture"]
+        app.launchEnvironment["SUISHOUJI_UI_FIXTURE"] = SuishoujiFixture.workbook().base64EncodedString()
+        app.launch()
+        app.openBookkeepingFromToolbox()
+        openImport(app); pickFile(app)
+        XCTAssertTrue(app.staticTexts["文件预览"].waitForExistence(timeout: 10))
+        for index in 0..<2 {
+            let row = app.buttons["import-account-\(index)"]
+            scrollTo(row, app); row.tap()
+            let confirm = app.buttons["import-account-confirm"]
+            scrollTo(confirm, app); confirm.tap()
+        }
+        let submit = app.buttons["import-submit"]
+        scrollTo(submit, app); submit.tap()
+        let proposal = app.buttons["import-icon-proposal-食品酒水 / 午餐"]
+        XCTAssertTrue(proposal.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(proposal.value as? String, "未勾选")
+        app.buttons["import-icons-select-all"].tap()
+        XCTAssertEqual(proposal.value as? String, "已勾选")
+        app.buttons["import-icons-select-none"].tap()
+        XCTAssertEqual(proposal.value as? String, "未勾选")
+        proposal.tap()
+        XCTAssertEqual(proposal.value as? String, "已勾选")
+        XCTAssertTrue(app.staticTexts["已选 1 项"].waitForExistence(timeout: 5))
+        capture(app, "phase3-09-import-review-icons")
+        app.buttons["import-icons-confirm"].tap()
+        XCTAssertTrue(app.staticTexts["import-success"].waitForExistence(timeout: 30))
+        let count = app.descendants(matching: .any)["import-updated-icons"].firstMatch
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertTrue(count.label.contains("1") || (count.value as? String)?.contains("1") == true)
+        capture(app, "phase3-10-import-summary")
+        let manage = app.buttons["import-manage-icons"]
+        scrollTo(manage, app); manage.tap()
+        let food = app.buttons["category-manage-食品酒水"]
+        XCTAssertTrue(food.waitForExistence(timeout: 5))
+        food.tap()
+        let lunch = app.buttons["category-edit-午餐"]
+        XCTAssertTrue(lunch.waitForExistence(timeout: 5))
+        lunch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["category-icon-food_30"].firstMatch.exists)
+        capture(app, "phase3-11-import-edit")
+    }
+
     private func openImport(_ app: XCUIApplication) {
         let avatar = app.buttons["ledger_avatar_button"]
         XCTAssertTrue(avatar.waitForExistence(timeout: 10)); avatar.tap()
@@ -151,12 +197,19 @@ final class SuishoujiImportUITests: XCTestCase {
         choose.tap()
         let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "随手记测试")).firstMatch
         if !file.waitForExistence(timeout: 3) {
-            let browse = app.tabBars.buttons["浏览"]
-            if browse.exists { browse.tap() }
-            let onPhone = app.staticTexts["我的iPhone"]
-            if onPhone.waitForExistence(timeout: 3) { onPhone.tap() }
-            let folder = app.staticTexts["喵喵记账"]
-            if folder.waitForExistence(timeout: 3) { folder.tap() }
+            let folder = app.cells.matching(NSPredicate(format: "identifier == %@ OR label BEGINSWITH %@",
+                                                        "爱情工具箱", "爱情工具箱")).firstMatch
+            if !folder.isHittable {
+                let browse = app.tabBars.buttons.matching(NSPredicate(format: "label IN %@", ["浏览", "Browse"])).firstMatch
+                if browse.isHittable && !browse.isSelected { browse.tap() }
+                if !folder.waitForExistence(timeout: 3) {
+                    let localStorage = app.cells.matching(NSPredicate(
+                        format: "label IN %@", ["我的iPhone", "我的 iPhone", "On My iPhone"]
+                    )).firstMatch
+                    if localStorage.isHittable { localStorage.tap() }
+                }
+            }
+            if folder.waitForExistence(timeout: 4) { folder.tap() }
         }
         XCTAssertTrue(file.waitForExistence(timeout: 10), app.debugDescription)
         file.tap()

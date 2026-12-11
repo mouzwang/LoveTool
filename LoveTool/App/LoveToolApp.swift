@@ -82,6 +82,21 @@ struct LoveToolApp: App {
 
     #if DEBUG
     @MainActor
+    private static func seedCategoryFixture(in context: ModelContext, ledger: Ledger) throws {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard arguments.contains("-ui-testing-reset") else { return }
+        if arguments.contains("-ui-testing-category-flow"), !ledger.accounts.contains(where: { $0.name == "图标测试账户" }) {
+            context.insert(Account(name: "图标测试账户", kind: .cash, typeName: "现金", systemSymbol: "wallet.pass",
+                                   colorHex: "568BFF", openingBalanceMinor: 0, ledger: ledger))
+        }
+        if arguments.contains("-ui-testing-import-icon-fixture"),
+           let lunch = ledger.categories.first(where: { $0.name == "午餐" && $0.kind == .expense }) {
+            lunch.systemSymbol = "tag"
+        }
+        if context.hasChanges { try context.save() }
+    }
+
+    @MainActor
     private static func seedRecurringFixture(in context: ModelContext) throws {
         guard try context.fetch(FetchDescriptor<RecurringRule>()).isEmpty,
               let ledger = try context.fetch(FetchDescriptor<Ledger>()).first else { return }
@@ -116,7 +131,10 @@ struct LoveToolApp: App {
                         RecurringNotificationRouter.shared.showsRules = true
                     }
                     #endif
-                    _ = ledgerManager.resolveActiveLedger(in: modelContainer.mainContext)
+                    let ledger = ledgerManager.resolveActiveLedger(in: modelContainer.mainContext)
+                    #if DEBUG
+                    try? Self.seedCategoryFixture(in: modelContainer.mainContext, ledger: ledger)
+                    #endif
                     catalog.refresh(from: modelContainer.mainContext)
                     catalog.prewarmSymbols()
                     Task { await TransactionMetadataStore.prepareRefundIndex() }

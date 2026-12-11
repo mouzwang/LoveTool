@@ -27,7 +27,7 @@ final class LedgerPerformanceBaselineUITests: XCTestCase {
         capture("ledger-home", in: app)
 
         app.buttons["记一笔"].tap()
-        XCTAssertTrue(app.buttons["category-餐饮"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["category-食品酒水"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["transaction-key-1"].waitForExistence(timeout: 10))
         capture("transaction-editor", in: app)
     }

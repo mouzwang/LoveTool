@@ -264,21 +264,20 @@ struct RecurringRuleEditorView: View {
                         validateCategorySelection(for: kind)
                     }
 
-                    // Category Picker
                     let roots = catalog.roots(kind: kind, ledgerID: catalog.accounts.first { $0.id == selectedAccountID }?.ledgerID)
-                    Picker("记账分类", selection: $selectedCategoryName) {
+                    Picker("记账分类", selection: $selectedCategorySourceID) {
                         ForEach(roots) { root in
-                            let children = catalog.children(of: root)
-                            if children.isEmpty {
-                                Text(root.name).tag(root.name)
-                            } else {
-                                ForEach(children) { child in
-                                    Text("\(root.name) - \(child.name)").tag(child.name)
-                                }
+                            Text(root.name).tag(root.sourceIdentifier)
+                            ForEach(catalog.children(of: root)) { child in
+                                Text("\(root.name) - \(child.name)").tag(child.sourceIdentifier)
                             }
                         }
                     }
-
+                    .onChange(of: selectedCategorySourceID) { _, sourceID in
+                        if let sourceID, let match = (roots + roots.flatMap(catalog.children(of:))).first(where: { $0.sourceIdentifier == sourceID }) {
+                            selectedCategoryName = match.name
+                        }
+                    }
                     .accessibilityIdentifier("recurring_category_picker")
                     TextField("备注（选填）", text: $note)
                         .focused($focusedField, equals: .note)
@@ -371,6 +370,7 @@ struct RecurringRuleEditorView: View {
             selectedAccountName = rule.accountName
             selectedCategoryName = rule.categoryName
             selectedCategorySourceID = rule.categorySourceIdentifier
+            validateCategorySelection(for: rule.kind)
             note = rule.note
             frequency = rule.frequency
             monthlyDay = rule.frequencyValue
@@ -393,18 +393,25 @@ struct RecurringRuleEditorView: View {
 
     private func validateCategorySelection(for kind: EntryKind) {
         let ledgerID = catalog.accounts.first { $0.id == selectedAccountID }?.ledgerID
-        if catalog.matchingCategory(kind: kind, ledgerID: ledgerID, sourceIdentifier: nil, name: selectedCategoryName) == nil {
-            setDefaultCategory(for: kind)
+        if let existing = catalog.matchingCategory(kind: kind, ledgerID: ledgerID, sourceIdentifier: selectedCategorySourceID, name: selectedCategoryName) {
+            selectedCategoryName = existing.name
+            selectedCategorySourceID = existing.sourceIdentifier
+            return
         }
+        for candidate in CategorySymbolResolver.compatibleNames(for: selectedCategoryName) {
+            if let match = catalog.matchingCategory(kind: kind, ledgerID: ledgerID, sourceIdentifier: nil, name: candidate) {
+                selectedCategoryName = match.name
+                selectedCategorySourceID = match.sourceIdentifier
+                return
+            }
+        }
+        setDefaultCategory(for: kind)
     }
 
     private func setDefaultCategory(for kind: EntryKind) {
         let roots = catalog.roots(kind: kind, ledgerID: catalog.accounts.first { $0.id == selectedAccountID }?.ledgerID)
-        if let first = roots.first {
-            let children = catalog.children(of: first)
-            selectedCategoryName = children.first?.name ?? first.name
-            selectedCategorySourceID = children.first?.sourceIdentifier ?? first.sourceIdentifier
-        }
+        selectedCategoryName = roots.first?.name ?? ""
+        selectedCategorySourceID = roots.first?.sourceIdentifier
     }
 
     private func saveRule() {
@@ -462,7 +469,7 @@ struct RecurringRuleEditorView: View {
                 rule.accountName = selectedAccountName
                 rule.accountID = accID
                 rule.categoryName = selectedCategoryName
-                rule.categorySourceIdentifier = catalog.matchingCategory(kind: kind, ledgerID: liveAccount.ledger?.id, sourceIdentifier: nil, name: selectedCategoryName)?.sourceIdentifier
+                rule.categorySourceIdentifier = selectedCategorySourceID
                 rule.note = note
                 rule.frequency = frequency
                 rule.frequencyValue = freqValue
@@ -481,7 +488,7 @@ struct RecurringRuleEditorView: View {
                     amountMinor: minor,
                     currencyCode: liveAccount.currencyCode,
                     categoryName: selectedCategoryName,
-                    categorySourceIdentifier: catalog.matchingCategory(kind: kind, ledgerID: liveAccount.ledger?.id, sourceIdentifier: nil, name: selectedCategoryName)?.sourceIdentifier,
+                    categorySourceIdentifier: selectedCategorySourceID,
                     accountName: selectedAccountName,
                     accountID: accID,
                     note: note,

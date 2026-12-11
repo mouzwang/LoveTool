@@ -11,11 +11,11 @@ final class TransactionLifecycleUITests: XCTestCase {
         app.buttons["账本"].tap()
         app.buttons["记一笔"].tap()
 
-        let food = app.buttons["category-餐饮"]
+        let food = app.buttons["category-食品酒水"]
         XCTAssertTrue(food.waitForExistence(timeout: 5))
         keepScreenshot(app, named: "implemented-add-expense")
         food.tap()
-        let meal = app.buttons["subcategory-三餐"]
+        let meal = app.buttons["subcategory-午餐"]
         XCTAssertTrue(meal.waitForExistence(timeout: 5))
         meal.tap()
 
@@ -55,7 +55,7 @@ final class TransactionLifecycleUITests: XCTestCase {
         createdRow.tap()
         let categoryRow = app.descendants(matching: .any)["transaction-detail-row-0"].firstMatch
         XCTAssertTrue(categoryRow.waitForExistence(timeout: 5))
-        XCTAssertTrue(waitForValue(of: categoryRow, containing: "三餐"))
+        XCTAssertTrue(waitForValue(of: categoryRow, containing: "午餐"))
         let tagRow = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "标签")).firstMatch
         XCTAssertTrue(waitForValue(of: tagRow, containing: tagName))
         let discountRow = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "优惠")).firstMatch

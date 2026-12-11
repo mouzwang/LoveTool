@@ -57,7 +57,7 @@ final class QuickEntryUITests: XCTestCase {
         categoryPrompt.lifetime = .keepAlways
         add(categoryPrompt)
         XCTAssertTrue(shortcutsUI.staticTexts["选择消费分类"].waitForExistence(timeout: 5))
-        shortcutsUI.staticTexts["餐饮"].tap()
+        shortcutsUI.staticTexts["食品酒水"].tap()
         sleep(2)
         let notePrompt = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         notePrompt.name = "QuickEntry-note-prompt"
@@ -75,7 +75,7 @@ final class QuickEntryUITests: XCTestCase {
         add(confirmation)
         XCTAssertTrue(shortcutsUI.staticTexts["12.34"].waitForExistence(timeout: 5))
         XCTAssertTrue(shortcutsUI.staticTexts["快捷测试卡"].exists)
-        XCTAssertTrue(shortcutsUI.staticTexts["餐饮"].exists)
+        XCTAssertTrue(shortcutsUI.staticTexts["食品酒水"].exists)
         XCTAssertTrue(shortcutsUI.staticTexts["午餐测试"].exists)
         shortcutsUI.buttons["Continue"].tap()
         let success = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -127,8 +127,8 @@ final class QuickEntryUITests: XCTestCase {
         shortcutsUI.buttons.matching(NSPredicate(format: "label == %@", "Done")).firstMatch.tap()
         XCTAssertTrue(shortcutsUI.staticTexts["快捷测试卡 · 默认账本"].waitForExistence(timeout: 5))
         shortcutsUI.staticTexts["快捷测试卡 · 默认账本"].tap()
-        XCTAssertTrue(shortcutsUI.staticTexts["餐饮"].waitForExistence(timeout: 5))
-        shortcutsUI.staticTexts["餐饮"].tap()
+        XCTAssertTrue(shortcutsUI.staticTexts["食品酒水"].waitForExistence(timeout: 5))
+        shortcutsUI.staticTexts["食品酒水"].tap()
         let noteField = shortcutsUI.textFields["备注"]
         XCTAssertTrue(noteField.waitForExistence(timeout: 5))
         shortcutsUI.buttons.matching(NSPredicate(format: "label == %@", "Done")).firstMatch.tap()

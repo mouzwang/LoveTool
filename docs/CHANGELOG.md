@@ -23,6 +23,38 @@
 
 ---
 
+### [2026-12-11] 随手记完整分类与 13 幅专用图标
+
+* **变更类型**：Feature / Compatibility / Tests
+* **变动范围**
+  * 默认种子、图标索引与记一笔：`LoveTool/Features/Ledger/LedgerCategorySeeder.swift`、`Transactions/{CategoryIconCatalog,TransactionComposer,TransactionEditorView}.swift`。
+  * 识别与导入：`LoveTool/Features/Ledger/QuickEntry/ReceiptParser.swift`、`LoveTool/Migration/SuishoujiImporter.swift`。
+  * 资源和工程：`LoveTool/CategoryAssets/custom_*.png`、`LoveTool/Assets.xcassets/custom_*.imageset/`、`LoveTool.xcodeproj/project.pbxproj`。
+  * 测试：`LoveToolTests/{CategoryFeatureTests,LedgerPerformanceBaselineTests,ReceiptParserTests,SuishoujiImporterTests}.swift`、`LoveToolUITests/{CategoryFeatureUITests,RecurringRuleUITests,SuishoujiImportUITests}.swift`。
+  * 文档：`docs/{ARCHITECTURE,CHANGELOG}.md`。
+* **核心内容与设计决策**
+  * 标准账本和首次启动统一生成 162 项分类，保留录屏的 14 个支出一级、122 个支出二级、3 个收入一级和 23 个收入二级的名称及顺序。原样保留 19 项或 80 项种子的空白默认账本原位升级，账本实体、非空账本及有自定义分类的账本保持原样。财务 Schema 保持 V4。
+  * 新增 13 幅 96×96 透明底圆角线稿，155 个资产键对应 145 幅独立图形。资产目录和散装 PNG 均纳入主包。图标选择按场景保留别名，随手记按精确路径直配 162 项，收据匹配兼容旧名称。
+  * 超过两行的二级分类使用全高抽屉。筹备婚礼沿用现有资源，交通和娱乐的新图在记账网格、选择器、流水与全局搜索共享显示。
+* **验证结果**：iPhone 16 / iOS 18.0 模拟器 178 项单测、11 项相关 UI 测试全部通过，Widget 独立构建成功。两次覆盖安装分别验证 19→162、80→162，原账本标识保留。逐张核对 20 张运行截图，并对照 13 幅新图与 6 幅原图。
+
+### [2026-12-11] 分类默认树、图标选择与随手记导入
+
+* **变更类型**：Feature / Bugfix / Refactor / Tests
+* **变动范围**
+  * 启动与样式：`LoveTool/App/{AppBootstrapper,LoveToolApp}.swift`、`LoveTool/Core/Theme/AppTheme.swift`。
+  * 分类与展示：`LoveTool/Features/Ledger/{LedgerCategorySeeder,LedgerManager,LedgerHomeView,GlobalSearchView}.swift`、`Transactions/{CategoryIconCatalog,CategorySettingsView,TransactionComposer,TransactionEditorView}.swift`、`Accounts/AccountsView.swift`、`AIAssistant/AIAssistantView.swift`。
+  * 快捷入口与周期：`LoveTool/Features/Ledger/QuickEntry/{QuickEntrySheet,ReceiptMatcher,ReceiptParser}.swift`、`LoveTool/Features/Ledger/Recurring/RecurringRuleViews.swift`。
+  * 导入、撤回及同步：`LoveTool/Features/Settings/SuishoujiImportView.swift`、`LoveTool/Migration/{SuishoujiImporter,ImportWithdrawal}.swift`、`LoveTool/Sync/ChangeJournal.swift`。
+  * 工程、测试与文档：`LoveTool.xcodeproj/project.pbxproj`、`LoveToolTests/{CategoryFeatureTests,ImportWithdrawalTests,LedgerPerformanceBaselineTests,MultiLedgerTests,ReceiptParserTests,SuishoujiImporterTests}.swift`、`LoveToolUITests/{CategoryFeatureUITests,LedgerPerformanceBaselineUITests,QuickEntryUITests,RecurringRuleUITests,SuishoujiImportUITests,TransactionLifecycleUITests}.swift`、`TestSupport/SuishoujiFixture.swift`、`docs/{ARCHITECTURE,CHANGELOG}.md`。
+* **核心内容与设计决策**
+  * 首次启动和标准新建共享 80 项分类，含支出 11 个一级和 53 个二级、收入 2 个一级和 14 个二级。旧默认账本只有在无任何流水、周期规则，且 19 项原种子未改动时原位更新分类。手动补全按目标账本内精确路径添加缺项。
+  * 一级和二级共用带搜索、分组与选中预览的选择器，142 个资源键中的像素相同别名合并为 132 个网格项。支持直接用一级分类记账。录入、流水、账户分录、全局搜索和 AI 助理按账本与分类来源键读取图标，保留历史分类的显示。图标变更与同步事件一起保存。
+  * 随手记复用同方向、同父路径的活跃同名类别，遇到同路径重名时沿分类顺序取首项。新类按路径、同义词、父场景、通用图配图。已有旧通用值附勾选确认，撤回只删除本批新建类别，并在图标仍是本批写入值时还原复用类别的原图。财务 Schema V4 保持原版本。
+* **架构与功能同步**：更新 4.2–4.3 的分类解析和交互，4.10–4.12 的导入、撤回及多账本种子。
+* **验证结果**：iPhone 16 / iOS 18.0 模拟器 `LoveToolTests` 176 项全部通过。`LoveToolWidget` 独立构建成功。分类与改名记账、账本性能截图、随手记导入与撤回共 7 项端到端用例通过，逐张核对 14 张核心页面截图。专用模拟器先安装旧版生成 19 项种子，再覆盖安装新版，原账本标识保留且刷新为 80 项。
+* **全套 UI 回归**：串行执行 61 项，49 项通过、10 项失败、2 项真机专项跳过。账本性能截图与回忆多图导入在最终源码上复测通过。其余 8 项失败均在 `main` 复现，涉及成长、回忆和系统快捷指令。
+
 ### [2026-12-09] 记账 Wave 2：SwiftUI 视图层渲染优化、引擎尾项收尾与视觉验收
 
 * **变更类型**：Performance / Refactor / Bugfix / Tests

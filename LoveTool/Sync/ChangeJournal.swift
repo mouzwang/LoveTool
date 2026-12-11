@@ -80,16 +80,32 @@ enum ChangeJournal {
     }
 
     @discardableResult
-    static func recordCategory(_ category: LedgerCategory, op: SyncOp = .upsert, in context: ModelContext, deviceID: UUID = LocalDeviceIdentity.id) throws -> ChangeEnvelope {
-        let payload = try SyncJSON.encode(snapshot(for: category))
+    static func recordCategory(_ category: LedgerCategory, op: SyncOp = .upsert, in context: ModelContext, deviceID: UUID = LocalDeviceIdentity.id, notify: Bool = true) throws -> ChangeEnvelope {
+        let payload = op == .delete ? Data() : try SyncJSON.encode(snapshot(for: category))
         return try append(
             entityType: .category,
             entityID: category.id,
             op: op,
             payload: payload,
             in: context,
-            deviceID: deviceID
+            deviceID: deviceID,
+            notify: notify
         )
+    }
+
+    static func saveCategories(_ categories: [LedgerCategory], deleting: [LedgerCategory] = [], in context: ModelContext) throws {
+        do {
+            var events = try categories.map { try recordCategory($0, in: context, notify: false) }
+            for category in deleting {
+                events.append(try recordCategory(category, op: .delete, in: context, notify: false))
+                context.delete(category)
+            }
+            try context.save()
+            events.forEach(notifyLocalHandlers)
+        } catch {
+            context.rollback()
+            throw error
+        }
     }
 
     static func snapshotExistingStore(in context: ModelContext, deviceID: UUID = LocalDeviceIdentity.id) throws {

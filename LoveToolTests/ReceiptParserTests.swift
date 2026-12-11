@@ -16,7 +16,7 @@ final class ReceiptParserTests: XCTestCase {
         let result = ReceiptParser.shared.parse(lines: lines)
 
         XCTAssertEqual(result.amountCandidates.first?.amountMinor, 3_850)
-        XCTAssertEqual(result.suggestedCategoryName, "餐饮")
+        XCTAssertEqual(result.suggestedCategoryName, "食品酒水")
         XCTAssertTrue(result.rawPaymentMethod?.contains("招商银行信用卡") ?? false)
         XCTAssertEqual(result.merchantName, "麦当劳（科技园店）")
     }
@@ -33,7 +33,7 @@ final class ReceiptParserTests: XCTestCase {
         let result = ReceiptParser.shared.parse(lines: lines)
 
         XCTAssertEqual(result.amountCandidates.first?.amountMinor, 12_800)
-        XCTAssertEqual(result.suggestedCategoryName, "购物")
+        XCTAssertEqual(result.suggestedCategoryName, "购物消费")
         XCTAssertEqual(result.rawPaymentMethod, "花呗")
         XCTAssertEqual(result.merchantName, "优衣库官方旗舰店")
     }
@@ -49,7 +49,7 @@ final class ReceiptParserTests: XCTestCase {
         let result = ReceiptParser.shared.parse(lines: lines)
 
         XCTAssertEqual(result.amountCandidates.first?.amountMinor, 4_520)
-        XCTAssertEqual(result.suggestedCategoryName, "交通")
+        XCTAssertEqual(result.suggestedCategoryName, "行车交通")
         XCTAssertTrue(result.rawPaymentMethod?.contains("工商银行储蓄卡") ?? false)
     }
 

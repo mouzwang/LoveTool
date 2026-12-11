@@ -50,14 +50,16 @@ enum ReceiptMatcher {
         }
 
         // 2. Resolve Category
-        let categoryName = parsed.suggestedCategoryName ?? "餐饮"
+        let categoryName = parsed.suggestedCategoryName ?? "食品酒水"
 
+        let kind = EntryKind.expense.rawValue
         let categoryDescriptor = FetchDescriptor<LedgerCategory>(
-            predicate: #Predicate { $0.ledger?.id == ledgerID && !$0.isArchived }
+            predicate: #Predicate { $0.ledger?.id == ledgerID && !$0.isArchived && $0.kindRaw == kind },
+            sortBy: [SortDescriptor(\.sourceLevel), SortDescriptor(\.sortOrder)]
         )
         let categories = (try? context.fetch(categoryDescriptor)) ?? []
-        let matchedCategory = categories.first(where: { $0.name == categoryName })
-            ?? categories.first(where: { $0.name.contains(categoryName) })
+        let matchedCategory = CategorySymbolResolver.compatibleNames(for: categoryName)
+            .lazy.compactMap { candidate in categories.first { $0.name == candidate } }.first
             ?? categories.first
 
         let finalCategoryName = matchedCategory?.name ?? categoryName
