@@ -13,6 +13,8 @@ struct LedgerHomeView: View {
     @State private var searchText = ""
     @State private var showsLedgerSwitcher = false
     @State private var showsLedgerManagement = false
+    @State private var showsExpenseList = false
+    @State private var expenseListEntries: [LedgerEntry] = []
     @State private var scrollIdleTask: Task<Void, Never>?
     let onAdd: () -> Void
     let onNavigationDepthChanged: (Bool) -> Void
@@ -164,7 +166,11 @@ struct LedgerHomeView: View {
                         activeLedgerID: activeLedger.id,
                         includesLegacyEntries: activeLedger.isDefault,
                         searchText: isSearchActive ? searchText : "",
-                        onNavigationDepthChanged: onNavigationDepthChanged
+                        onNavigationDepthChanged: onNavigationDepthChanged,
+                        onOpenExpenseList: { list in
+                            expenseListEntries = list
+                            showsExpenseList = true
+                        }
                     )
                     .id("\(ledgerManager.activeLedgerID?.uuidString ?? "default")-\(Calendar.current.dateInterval(of: .month, for: month)?.start.timeIntervalSince1970 ?? 0)")
                     .onAppear { monthSwitchTrace.end() }
@@ -202,6 +208,13 @@ struct LedgerHomeView: View {
                     LedgerManagementView(isModal: true)
                 }
             }
+            .navigationDestination(isPresented: $showsExpenseList) {
+                TransactionListView(entries: expenseListEntries)
+                    .onAppear { swipeController.closeAll() }
+            }
+            .onChange(of: showsExpenseList) { _, shown in
+                onNavigationDepthChanged(shown || !path.isEmpty)
+            }
             .onAppear { onNavigationDepthChanged(!path.isEmpty) }
             .toolbar(.hidden, for: .navigationBar)
             .onChange(of: path) { _, newPath in
@@ -227,20 +240,21 @@ private struct LedgerMonthContent: View {
     @Environment(ActiveLedgerManager.self) private var ledgerManager
     @Environment(RowSwipeController.self) private var swipeController
     @Query private var entries: [LedgerEntry]
-    @State private var showsExpenseList = false
     @State private var searchCache = LedgerMonthSearchCache()
     let month: Date
     let activeLedgerID: UUID
     let includesLegacyEntries: Bool
     let searchText: String
     let onNavigationDepthChanged: (Bool) -> Void
+    let onOpenExpenseList: ([LedgerEntry]) -> Void
 
     init(
         month: Date,
         activeLedgerID: UUID,
         includesLegacyEntries: Bool,
         searchText: String = "",
-        onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in }
+        onNavigationDepthChanged: @escaping (Bool) -> Void = { _ in },
+        onOpenExpenseList: @escaping ([LedgerEntry]) -> Void = { _ in }
     ) {
         let interval = Calendar.current.dateInterval(of: .month, for: month)
         let start = interval?.start ?? month
@@ -261,6 +275,7 @@ private struct LedgerMonthContent: View {
         self.includesLegacyEntries = includesLegacyEntries
         self.searchText = searchText
         self.onNavigationDepthChanged = onNavigationDepthChanged
+        self.onOpenExpenseList = onOpenExpenseList
     }
 
     private var currentLedger: Ledger {
@@ -308,7 +323,7 @@ private struct LedgerMonthContent: View {
                 let summary = projection.summary
                 Button {
                     swipeController.closeAll()
-                    showsExpenseList = true
+                    onOpenExpenseList(currentScopedEntries.filter { $0.kind == .expense || $0.kind == .refund })
                 } label: {
                     SummaryCard(
                         title: "总支出",
@@ -332,13 +347,6 @@ private struct LedgerMonthContent: View {
                     TransactionRows(projection: projection, onNavigationDepthChanged: onNavigationDepthChanged)
                 }
             }
-        }
-        .navigationDestination(isPresented: $showsExpenseList) {
-            TransactionListView(entries: currentScopedEntries.filter { $0.kind == .expense })
-                .onAppear { swipeController.closeAll() }
-        }
-        .onChange(of: showsExpenseList) { _, shown in
-            onNavigationDepthChanged(shown)
         }
     }
 }
@@ -770,7 +778,7 @@ private struct SwipeableTransactionRow: View {
 
     private func transactionAccessibilityLabel(formattedAmount: String) -> String {
         let category = entry.categoryName.isEmpty ? entry.kind.title : entry.categoryName
-        let sign = entry.kind == .expense ? "-" : entry.kind == .income ? "+" : ""
+        let sign = entry.kind == .expense ? "-" : (entry.kind == .income || entry.kind == .refund) ? "+" : ""
         var label = "\(category)，\(sign)\(formattedAmount)"
         if !entry.note.isEmpty {
             label += "，备注 \(entry.note)"
@@ -883,30 +891,64 @@ private struct TransactionListView: View {
     let entries: [LedgerEntry]
     @State private var selectedEntry: LedgerEntry?
 
+    private var netExpenseMinor: Int64 {
+        LedgerMath.daySummary(entries: entries).expenseMinor
+    }
+
     var body: some View {
-        List(entries) { entry in
-            Button {
-                selectedEntry = entry
-            } label: {
-                HStack {
-                    TransactionCategoryIconView(entry: entry)
-                    VStack(alignment: .leading) {
-                        Text(entry.categoryName.isEmpty ? entry.kind.title : entry.categoryName)
-                        Text(entry.occurredAt, format: .dateTime.year().month().day().hour().minute())
-                            .font(.caption)
+        List {
+            if !entries.isEmpty {
+                Section {
+                    HStack {
+                        Text("净支出合计")
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(MoneyValue.formatted(netExpenseMinor))
+                            .font(.headline.monospacedDigit())
+                            .foregroundStyle(netExpenseMinor < 0 ? AppTheme.income : .primary)
+                            .accessibilityIdentifier("expense-list-net-total")
                     }
-                    Spacer()
-                    Text(MoneyValue.formatted(entry.amountMinor))
-                        .monospacedDigit()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
                 }
-                .foregroundStyle(.primary)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            Section {
+                ForEach(entries) { entry in
+                    Button {
+                        selectedEntry = entry
+                    } label: {
+                        HStack {
+                            TransactionCategoryIconView(entry: entry)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(entry.categoryName.isEmpty ? entry.kind.title : entry.categoryName)
+                                    if entry.kind == .refund {
+                                        Text("退款冲减")
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundStyle(AppTheme.income)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 2)
+                                            .background(AppTheme.income.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                                    }
+                                }
+                                Text(entry.occurredAt, format: .dateTime.year().month().day().hour().minute())
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(entry.kind == .refund ? "+\(MoneyValue.formatted(entry.amountMinor))" : "-\(MoneyValue.formatted(entry.amountMinor))")
+                                .monospacedDigit()
+                                .foregroundStyle(entry.kind == .refund ? AppTheme.income : .primary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .foregroundStyle(.primary)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("expense-list-row-\(entry.kind.rawValue)")
+                }
+            }
         }
         .navigationDestination(item: $selectedEntry) { entry in
             TransactionDetailView(entry: entry)
@@ -914,6 +956,6 @@ private struct TransactionListView: View {
         .overlay {
             if entries.isEmpty { ContentUnavailableView("本月暂无数据", systemImage: "tray") }
         }
-        .navigationTitle("本月账单")
+        .navigationTitle("本月支出明细")
     }
 }

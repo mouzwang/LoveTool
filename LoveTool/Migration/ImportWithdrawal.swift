@@ -16,6 +16,7 @@ struct ImportWithdrawalPreview {
     let alreadyRemovedCount: Int
     let categoryCount: Int
     let retainedCategoryCount: Int
+    let deletedLedgersCount: Int
     let accounts: [AccountImpact]
     let blockers: [String]
     var canWithdraw: Bool { blockers.isEmpty }
@@ -28,6 +29,8 @@ enum ImportWithdrawal {
         let entries: [LedgerEntry]
         let accounts: [Account]
         let categories: [LedgerCategory]
+        let ledgersToDelete: [Ledger]
+        let ledgerCascadeCategories: [LedgerCategory]
         let iconRestorations: [(category: LedgerCategory, previous: String)]
     }
 
@@ -74,12 +77,21 @@ enum ImportWithdrawal {
                     record(.category, category.id, op: .delete)
                     context.delete(category)
                 }
+                for category in current.ledgerCascadeCategories {
+                    record(.category, category.id, op: .delete)
+                    context.delete(category)
+                }
+                for ledger in current.ledgersToDelete {
+                    record(.ledger, ledger.id, op: .delete)
+                    context.delete(ledger)
+                }
                 for (category, previous) in current.iconRestorations {
                     category.systemSymbol = previous
                     record(.category, category.id, op: .upsert, payload: try SyncJSON.encode(ChangeJournal.snapshot(for: category)))
                 }
                 current.receipt.statusRaw = "withdrawn"
-                current.receipt.verificationSummary = "已撤回：\(Date.now.formatted())；删除 \(current.entries.count) 条流水；保留后续使用或已修改的账户与分类。"
+                let ledgerNote = current.ledgersToDelete.isEmpty ? "" : "；删除空新建账本 \(current.ledgersToDelete.count) 个"
+                current.receipt.verificationSummary = "已撤回：\(Date.now.formatted())；删除 \(current.entries.count) 条流水\(ledgerNote)；保留后续使用或已修改的账户与分类。"
                 try context.save()
                 return (events, current.preview.accounts.filter(\.willDelete).map(\.id))
             } catch { context.rollback(); throw error }
@@ -91,14 +103,15 @@ enum ImportWithdrawal {
 
     private static func plan(_ receiptID: UUID, in context: ModelContext) throws -> Plan {
         guard let receipt = try context.fetch(FetchDescriptor<ImportReceipt>(predicate: #Predicate { $0.id == receiptID })).first,
-              ["suishouji.xlsx.v1", "suishouji.xlsx.v2"].contains(receipt.format), receipt.statusRaw == "complete" else {
+              ["suishouji.xlsx.v1", "suishouji.xlsx.v2", "suishouji.xlsx.v3"].contains(receipt.format), receipt.statusRaw == "complete" else {
             throw SuishoujiError.message("此导入记录不支持撤回，或已撤回。")
         }
         // Preserve the old structural-migration safety marker without shipping its personal rules.
         guard !receipt.verificationSummary.contains("ledger-split-v1:whole-import-withdrawal-disabled") else {
             throw SuishoujiError.message("账本已完成结构拆分，不能再按原导入批次整批撤回；请使用迁移前备份恢复。")
         }
-        let prefix = "suishouji:\(receipt.archiveSHA256):" + (receipt.format == "suishouji.xlsx.v2" ? receipt.id.uuidString + ":" : "")
+        let usesReceiptID = receipt.format == "suishouji.xlsx.v2" || receipt.format == "suishouji.xlsx.v3"
+        let prefix = "suishouji:\(receipt.archiveSHA256):" + (usesReceiptID ? receipt.id.uuidString + ":" : "")
         let journal = try context.fetch(FetchDescriptor<ChangeEvent>(sortBy: [SortDescriptor(\ChangeEvent.logicalClock)]))
         var originalEntries: [UUID: EntrySnapshot] = [:]
         var originalAccounts: [UUID: AccountSnapshot] = [:]
@@ -153,6 +166,9 @@ enum ImportWithdrawal {
             current.currentBalanceMinor = nil; current.updatedAt = current.createdAt
             let originalCreatedAt = original?.createdAt ?? current.createdAt
             original?.currentBalanceMinor = nil; original?.updatedAt = originalCreatedAt
+            // Reordering accounts in AccountSortView changes sortOrder without editing account data;
+            // it must not leave empty zero-balance zombie accounts behind after withdrawal.
+            if let originalSortOrder = original?.sortOrder { current.sortOrder = originalSortOrder }
             let unchanged = try original.map { try normalizedRoundTrip(current) == normalizedRoundTrip($0) } ?? false
             let usedByRule = rules.contains {
                 $0.accountID == account.id || $0.destinationAccountID == account.id
@@ -192,9 +208,35 @@ enum ImportWithdrawal {
             }
         }
         let categories = batchCategories.filter { !keepCategories.contains($0.sourceIdentifier ?? "") }
+        let allLedgers = try context.fetch(FetchDescriptor<Ledger>())
+        for ledger in allLedgers.sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
+            try append(ChangeJournal.snapshot(for: ledger))
+        }
+        let deletingAccountIDs = Set(impacts.filter(\.willDelete).map(\.id))
+        let remainingAccounts = allAccounts.filter { !deletingAccountIDs.contains($0.id) }
+        var ledgersToDelete: [Ledger] = []
+        let batchLedgers = allLedgers.filter { $0.sourceIdentifier?.hasPrefix(prefix) == true }
+        for ledger in batchLedgers {
+            let hasEntries = remaining.contains { $0.ledger?.id == ledger.id }
+            let hasCrossTransfers = remaining.contains {
+                LedgerScope.isCrossLedgerTransfer($0) && LedgerScope.contains($0, ledgerID: ledger.id)
+            }
+            let hasAccounts = remainingAccounts.contains { $0.ledger?.id == ledger.id }
+            let hasRules = rules.contains { $0.ledger?.id == ledger.id }
+            let wouldKeepAtLeastOne = (allLedgers.count - ledgersToDelete.count) > 1
+            if !hasEntries && !hasCrossTransfers && !hasAccounts && !hasRules && wouldKeepAtLeastOne {
+                ledgersToDelete.append(ledger)
+            }
+        }
+        let deletingLedgerIDs = Set(ledgersToDelete.map(\.id))
+        let deletingCategoryIDs = Set(categories.map(\.id))
+        let ledgerCascadeCategories = allCategories.filter { cat in
+            guard let lid = cat.ledger?.id, deletingLedgerIDs.contains(lid) else { return false }
+            return !deletingCategoryIDs.contains(cat.id)
+        }
         let fingerprint = SHA256.hash(data: signature).map { String(format: "%02x", $0) }.joined()
-        let preview = ImportWithdrawalPreview(receiptID: receiptID, fingerprint: fingerprint, entryCount: entries.count, alreadyRemovedCount: max(0, receipt.importedEntryCount - entries.count), categoryCount: categories.count, retainedCategoryCount: batchCategories.count - categories.count, accounts: impacts.sorted { $0.name < $1.name }, blockers: Array(Set(blockers)).sorted())
-        return Plan(preview: preview, receipt: receipt, entries: entries, accounts: accounts, categories: categories, iconRestorations: iconRestorations)
+        let preview = ImportWithdrawalPreview(receiptID: receiptID, fingerprint: fingerprint, entryCount: entries.count, alreadyRemovedCount: max(0, receipt.importedEntryCount - entries.count), categoryCount: categories.count, retainedCategoryCount: batchCategories.count - categories.count, deletedLedgersCount: ledgersToDelete.count, accounts: impacts.sorted { $0.name < $1.name }, blockers: Array(Set(blockers)).sorted())
+        return Plan(preview: preview, receipt: receipt, entries: entries, accounts: accounts, categories: categories, ledgersToDelete: ledgersToDelete, ledgerCascadeCategories: ledgerCascadeCategories, iconRestorations: iconRestorations)
     }
 
     private static func normalized(_ entry: EntrySnapshot) -> EntrySnapshot {

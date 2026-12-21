@@ -134,10 +134,10 @@ final class LedgerPerformanceBaselineTests: XCTestCase {
         XCTAssertEqual(projection.dayGroups.map(\.date), [midnight, previousDay])
         XCTAssertEqual(projection.dayGroups.map { $0.entries.map(\.id) }, [[secondTie.id, thirdTie.id, firstTie.id], [prior.id]])
         XCTAssertEqual(projection.dayGroups.map(\.summaryText), [
-            "支 \(MoneyValue.formatted(430))  收 \(MoneyValue.formatted(110))",
+            "支 \(MoneyValue.formatted(320))  收 \(MoneyValue.formatted(0))",
             "支 \(MoneyValue.formatted(0))  收 \(MoneyValue.formatted(700))"
         ])
-        XCTAssertEqual(projection.summary, LedgerMonthSummary(expenseMinor: 430, incomeMinor: 810))
+        XCTAssertEqual(projection.summary, LedgerMonthSummary(expenseMinor: 320, incomeMinor: 700))
         XCTAssertEqual(projection.items.map(\.id), [
             .dayHeader(midnight), .entry(secondTie.id), .entry(thirdTie.id), .entry(firstTie.id), .daySpacing(midnight),
             .dayHeader(previousDay), .entry(prior.id), .daySpacing(previousDay)

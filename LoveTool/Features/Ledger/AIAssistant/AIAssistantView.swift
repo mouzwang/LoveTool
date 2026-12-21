@@ -1393,10 +1393,13 @@ private struct AIBatchTransactionCardView: View {
     let onEdit: (AITransactionSnapshot) -> Void
 
     private var totalExpenseMinor: Int64 {
-        snapshots.filter { $0.kind == .expense }.reduce(0) { $0 + $1.amountMinor }
+        snapshots.reduce(into: Int64.zero) { sum, item in
+            if item.kind == .expense { sum += item.amountMinor }
+            else if item.kind == .refund { sum -= item.amountMinor }
+        }
     }
     private var totalIncomeMinor: Int64 {
-        snapshots.filter { $0.kind == .income || $0.kind == .refund }.reduce(0) { $0 + $1.amountMinor }
+        snapshots.filter { $0.kind == .income }.reduce(0) { $0 + $1.amountMinor }
     }
 
     var body: some View {
@@ -1435,14 +1438,14 @@ private struct AIBatchTransactionCardView: View {
 
             // Summary metrics
             HStack(spacing: 12) {
-                if totalExpenseMinor > 0 {
+                if totalExpenseMinor != 0 {
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
                         Text("支出")
                             .font(.caption2)
                             .foregroundStyle(AppTheme.secondaryText)
-                        Text("-\(MoneyValue.formatted(totalExpenseMinor))")
+                        Text(totalExpenseMinor > 0 ? "-\(MoneyValue.formatted(totalExpenseMinor))" : "+\(MoneyValue.formatted(-totalExpenseMinor))")
                             .font(.custom("DINAlternate-Bold", size: 20))
-                            .foregroundStyle(action == .deleted ? AppTheme.secondaryText : AppTheme.expense)
+                            .foregroundStyle(action == .deleted ? AppTheme.secondaryText : (totalExpenseMinor > 0 ? AppTheme.expense : AppTheme.income))
                     }
                 }
                 if totalIncomeMinor > 0 {

@@ -149,6 +149,53 @@ final class LedgerMathTests: XCTestCase {
         )
     }
 
+    func testRefundOffsetsExpenseIncludingNegativeCrossMonthNetExpense() {
+        let calendar = Calendar(identifier: .gregorian)
+        let date = DateComponents(calendar: calendar, year: 2026, month: 9, day: 15).date!
+        // Partial refund offsets same-month expense without inflating income.
+        let partialEntries = [
+            LedgerEntry(kind: .expense, amountMinor: 10_000, occurredAt: date),
+            LedgerEntry(kind: .refund, amountMinor: 3_500, occurredAt: date),
+            LedgerEntry(kind: .income, amountMinor: 20_000, occurredAt: date)
+        ]
+        let partial = LedgerMath.monthSummary(entries: partialEntries, containing: date, calendar: calendar)
+        XCTAssertEqual(partial.expenseMinor, 6_500)
+        XCTAssertEqual(partial.incomeMinor, 20_000)
+        XCTAssertEqual(partial.balanceMinor, 13_500)
+
+        // Cross-month refund larger than current month expense yields negative net expense.
+        let negativeEntries = [
+            LedgerEntry(kind: .expense, amountMinor: 2_000, occurredAt: date),
+            LedgerEntry(kind: .refund, amountMinor: 5_000, occurredAt: date),
+            LedgerEntry(kind: .income, amountMinor: 1_000, occurredAt: date)
+        ]
+        let negative = LedgerMath.monthSummary(entries: negativeEntries, containing: date, calendar: calendar)
+        XCTAssertEqual(negative.expenseMinor, -3_000)
+        XCTAssertEqual(negative.incomeMinor, 1_000)
+        XCTAssertEqual(negative.balanceMinor, 4_000)
+    }
+
+    func testAccountGroupRecommendationGenericDictionary() {
+        XCTAssertEqual(AccountGroup.recommended(name: "某房贷储蓄卡"), .funds)
+        XCTAssertEqual(AccountGroup.recommended(name: "某借记卡"), .funds)
+        XCTAssertEqual(AccountGroup.recommended(name: "家庭房贷"), .payable)
+        XCTAssertEqual(AccountGroup.recommended(name: "某平台贷款"), .credit)
+        XCTAssertEqual(AccountGroup.recommended(name: "某花呗"), .credit)
+        XCTAssertEqual(AccountGroup.recommended(name: "某月付"), .credit)
+        XCTAssertEqual(AccountGroup.recommended(name: "某白条"), .credit)
+        XCTAssertEqual(AccountGroup.recommended(name: "某保险"), .investment)
+        XCTAssertEqual(AccountGroup.recommended(name: "某人寿"), .investment)
+        XCTAssertEqual(AccountGroup.recommended(name: "某重疾"), .investment)
+        XCTAssertEqual(AccountGroup.recommended(name: "某养老金"), .investment)
+        XCTAssertEqual(AccountGroup.recommended(name: "某公积金"), .investment)
+        XCTAssertEqual(AccountGroup.recommended(name: "某基金"), .investment)
+        XCTAssertEqual(AccountGroup.recommended(name: "某股票"), .investment)
+        XCTAssertEqual(AccountGroup.recommended(name: "某定期"), .investment)
+        XCTAssertEqual(AccountGroup.recommended(name: "某理财"), .investment)
+        XCTAssertEqual(AccountGroup.recommended(name: "某网商"), .investment)
+        XCTAssertEqual(AccountGroup.recommended(name: "某投资"), .investment)
+    }
+
     func testDecimalStringRoundTripsMinorUnits() {
         XCTAssertEqual(MoneyValue.decimalString(0), "0.00")
         XCTAssertEqual(MoneyValue.decimalString(1_235), "12.35")

@@ -252,7 +252,9 @@ actor GlobalSearchEngine {
                 totalCount += 1
                 if item.kind == .expense {
                     totalExpense += item.amountMinor
-                } else if item.kind == .income || item.kind == .refund {
+                } else if item.kind == .refund {
+                    totalExpense -= item.amountMinor
+                } else if item.kind == .income {
                     totalIncome += item.amountMinor
                 }
                 if matches.count < limit {
@@ -268,12 +270,13 @@ actor GlobalSearchEngine {
             if var bucket = monthBuckets[item.monthStart] {
                 bucket.items.append(item)
                 if item.kind == .expense { bucket.expense += item.amountMinor }
-                else if item.kind == .income || item.kind == .refund { bucket.income += item.amountMinor }
+                else if item.kind == .refund { bucket.expense -= item.amountMinor }
+                else if item.kind == .income { bucket.income += item.amountMinor }
                 monthBuckets[item.monthStart] = bucket
             } else {
                 monthOrder.append(item.monthStart)
-                let exp = (item.kind == .expense) ? item.amountMinor : 0
-                let inc = (item.kind == .income || item.kind == .refund) ? item.amountMinor : 0
+                let exp: Int64 = (item.kind == .expense) ? item.amountMinor : (item.kind == .refund ? -item.amountMinor : 0)
+                let inc: Int64 = (item.kind == .income) ? item.amountMinor : 0
                 monthBuckets[item.monthStart] = (item.monthTitle, [item], exp, inc)
             }
         }
