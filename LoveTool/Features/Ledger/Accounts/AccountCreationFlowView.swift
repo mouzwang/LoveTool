@@ -157,12 +157,12 @@ enum LedgerAccountIconResolver {
         colorHex: String = "",
         group: AccountGroup? = nil
     ) -> String? {
-        if systemSymbol.hasPrefix("bank-logo-") || systemSymbol.hasPrefix("account-type-") {
-            return systemSymbol
-        }
         if let asset = bankAssetByName[name] { return asset }
         if let asset = typeOptionByName[typeName] { return asset }
         if let asset = bankAssetByName[typeName] { return asset }
+        if systemSymbol.hasPrefix("bank-logo-") || systemSymbol.hasPrefix("account-type-") {
+            return systemSymbol
+        }
         if AccountBrandMatcher.isLegacyImportPlaceholder(systemSymbol: systemSymbol, colorHex: colorHex, typeName: typeName) {
             let resolvedGroup = group ?? AccountGroup.recommended(name: name, typeName: typeName)
             return AccountBrandMatcher.match(name: name, group: resolvedGroup, typeName: typeName).assetName
