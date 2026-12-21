@@ -43,6 +43,13 @@ struct LoveToolApp: App {
             try? FileManager.default.removeItem(at: target)
             try? data.write(to: target)
         }
+        if let splitFixture = ProcessInfo.processInfo.environment["SUISHOUJI_UI_SPLIT_CONFIG"], let data = Data(base64Encoded: splitFixture) {
+            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            try? FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
+            let target = documents.appendingPathComponent("随手记拆分配置.json")
+            try? FileManager.default.removeItem(at: target)
+            try? data.write(to: target)
+        }
         #endif
         _syncEngine = State(initialValue: SyncEngine(container: container))
     }

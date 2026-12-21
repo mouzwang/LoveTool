@@ -53,7 +53,8 @@ struct LedgerSummaryTotals {
         guard entry.status == .confirmed else { return }
         switch entry.kind {
         case .expense: expenseMinor += entry.amountMinor
-        case .income, .refund: incomeMinor += entry.amountMinor
+        case .income: incomeMinor += entry.amountMinor
+        case .refund: expenseMinor -= entry.amountMinor
         case .transfer, .adjustment: break
         }
     }

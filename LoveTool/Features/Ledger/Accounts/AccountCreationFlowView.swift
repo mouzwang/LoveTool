@@ -72,6 +72,7 @@ struct LedgerAccountIconView: View {
     private let typeName: String
     private let systemSymbol: String
     private let colorHex: String
+    private let accountGroup: AccountGroup?
     let size: CGFloat
 
     init(account: Account, size: CGFloat) {
@@ -79,6 +80,7 @@ struct LedgerAccountIconView: View {
         self.typeName = account.typeName
         self.systemSymbol = account.systemSymbol
         self.colorHex = account.colorHex
+        self.accountGroup = account.group
         self.size = size
     }
 
@@ -87,20 +89,27 @@ struct LedgerAccountIconView: View {
         self.typeName = account.typeName
         self.systemSymbol = account.systemSymbol
         self.colorHex = account.colorHex
+        self.accountGroup = nil
         self.size = size
     }
 
-    init(name: String, typeName: String, systemSymbol: String, colorHex: String, size: CGFloat) {
+    init(name: String, typeName: String, systemSymbol: String, colorHex: String, group: AccountGroup? = nil, size: CGFloat) {
         self.accountName = name
         self.typeName = typeName
         self.systemSymbol = systemSymbol
         self.colorHex = colorHex
+        self.accountGroup = group
         self.size = size
     }
 
     var body: some View {
-        if let assetName = LedgerAccountIconResolver.assetName(name: accountName, typeName: typeName, systemSymbol: systemSymbol),
-           LedgerAccountIconResolver.hasAsset(named: assetName) {
+        if let assetName = LedgerAccountIconResolver.assetName(
+            name: accountName,
+            typeName: typeName,
+            systemSymbol: systemSymbol,
+            colorHex: colorHex,
+            group: accountGroup
+        ), LedgerAccountIconResolver.hasAsset(named: assetName) {
             Image(assetName)
                 .resizable()
                 .scaledToFit()
@@ -132,14 +141,33 @@ enum LedgerAccountIconResolver {
     private static var assetAvailability: [String: Bool] = [:]
 
     static func assetName(for account: Account) -> String? {
-        assetName(name: account.name, typeName: account.typeName, systemSymbol: account.systemSymbol)
+        assetName(
+            name: account.name,
+            typeName: account.typeName,
+            systemSymbol: account.systemSymbol,
+            colorHex: account.colorHex,
+            group: account.group
+        )
     }
 
-    static func assetName(name: String, typeName: String, systemSymbol: String) -> String? {
+    static func assetName(
+        name: String,
+        typeName: String,
+        systemSymbol: String,
+        colorHex: String = "",
+        group: AccountGroup? = nil
+    ) -> String? {
+        if systemSymbol.hasPrefix("bank-logo-") || systemSymbol.hasPrefix("account-type-") {
+            return systemSymbol
+        }
         if let asset = bankAssetByName[name] { return asset }
         if let asset = typeOptionByName[typeName] { return asset }
         if let asset = bankAssetByName[typeName] { return asset }
-        return systemSymbol.hasPrefix("account-type-") ? systemSymbol : nil
+        if AccountBrandMatcher.isLegacyImportPlaceholder(systemSymbol: systemSymbol, colorHex: colorHex, typeName: typeName) {
+            let resolvedGroup = group ?? AccountGroup.recommended(name: name, typeName: typeName)
+            return AccountBrandMatcher.match(name: name, group: resolvedGroup, typeName: typeName).assetName
+        }
+        return nil
     }
 
     static func hasAsset(named name: String) -> Bool {

@@ -12,6 +12,7 @@
 		019E123C1C4033266DCAB273 /* icon_85.png in Resources */ = {isa = PBXBuildFile; fileRef = F403672AC42820A014CB118E /* icon_85.png */; };
 		01D6F7F2E442F5C248BA45C3 /* 家人.png in Resources */ = {isa = PBXBuildFile; fileRef = D7196C4F8231106F8ACD936C /* 家人.png */; };
 		03C21AF2F0DED8A7AFC7B5C5 /* SyncTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9FCEE9611A14A91F76D14CD /* SyncTypes.swift */; };
+		04A9D904756BF7BDD6D61E8D /* SuishoujiSplitConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2BB46379EBE016694968257 /* SuishoujiSplitConfig.swift */; };
 		0584E828B726497CD6E7DB78 /* 教育.png in Resources */ = {isa = PBXBuildFile; fileRef = 14EDD97475CC460FFEF3148B /* 教育.png */; };
 		05B2D198E2934EA512062C62 /* AIAssistantModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EAEFEA0017B3EF08D7B8086 /* AIAssistantModels.swift */; };
 		067F0578CA801A7265831889 /* SuishoujiImporterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02F4FC3FECFBD3BE54DF922 /* SuishoujiImporterTests.swift */; };
@@ -222,6 +223,7 @@
 		B7A2884E39829C6538523D2A /* travel_4.png in Resources */ = {isa = PBXBuildFile; fileRef = 166B2189E06523FF232DE20D /* travel_4.png */; };
 		B7E1ED95295D08A2D0EBA0CC /* icon_22.png in Resources */ = {isa = PBXBuildFile; fileRef = FBC7ED2D1F5A98E0617B9A10 /* icon_22.png */; };
 		B92C8362A38300365BA80236 /* GrowthModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8FC3B79B7A030DF72C3240F /* GrowthModels.swift */; };
+		B9B5B61BF284DC827DE7A7AC /* SuishoujiSplitImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8952062DFA6AFEBD6448FDC3 /* SuishoujiSplitImportTests.swift */; };
 		BA18D063781CAF75C7891950 /* icon_72.png in Resources */ = {isa = PBXBuildFile; fileRef = 9CFC9E42A72B21FD3546BA40 /* icon_72.png */; };
 		BCB2D28AA2E8B2F6B24A63E8 /* 礼金.png in Resources */ = {isa = PBXBuildFile; fileRef = C4873504F47EF6607B4C3513 /* 礼金.png */; };
 		BCD940D1517590151EC89F43 /* TransactionEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92EFC63B152A09DAEB9964AE /* TransactionEditorView.swift */; };
@@ -490,6 +492,7 @@
 		87036450C6C9383FD4A72654 /* MemoryBeacons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryBeacons.swift; sourceTree = "<group>"; };
 		88B3F7AAB02B99509F257C36 /* MemoryUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryUITests.swift; sourceTree = "<group>"; };
 		88E75E0E8B5D20E01FAA9840 /* icon_151.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon_151.png; sourceTree = "<group>"; };
+		8952062DFA6AFEBD6448FDC3 /* SuishoujiSplitImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuishoujiSplitImportTests.swift; sourceTree = "<group>"; };
 		8B7C4247D5FD51419AF4283A /* RecurringRuleUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecurringRuleUITests.swift; sourceTree = "<group>"; };
 		8C63B2F9E53FA0DB39105049 /* food_66.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = food_66.png; sourceTree = "<group>"; };
 		8C65B74A2F1FE985C3EB923B /* ReceiptMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptMatcher.swift; sourceTree = "<group>"; };
@@ -606,6 +609,7 @@
 		DFEA9FC6C12DF105E8538EEF /* SuishoujiImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuishoujiImportView.swift; sourceTree = "<group>"; };
 		E0B941888AEE067ABCCADB93 /* ReceiptBannerSnippetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptBannerSnippetView.swift; sourceTree = "<group>"; };
 		E0C937CCAF309E5E4AFC4DEB /* 捐赠.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "捐赠.png"; sourceTree = "<group>"; };
+		E2BB46379EBE016694968257 /* SuishoujiSplitConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuishoujiSplitConfig.swift; sourceTree = "<group>"; };
 		E403AFD81FDD31326C8F177D /* finance_3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = finance_3.png; sourceTree = "<group>"; };
 		E70436C4924A07EE8E10D346 /* finance_16.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = finance_16.png; sourceTree = "<group>"; };
 		E789596EEB688BB2DA43214E /* work_15.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = work_15.png; sourceTree = "<group>"; };
@@ -794,6 +798,7 @@
 			children = (
 				FFDB146C6E41CD7884F9C485 /* ImportWithdrawal.swift */,
 				4ACB664C992F98CF0956FE51 /* SuishoujiImporter.swift */,
+				E2BB46379EBE016694968257 /* SuishoujiSplitConfig.swift */,
 				5525AD49E2BAAB7514C2A2EE /* XLSXReader.swift */,
 			);
 			path = Migration;
@@ -1146,6 +1151,7 @@
 				4D2708FE059FB07007A5627A /* ReceiptParserTests.swift */,
 				EEDE7CDBE88A471E425B9BE9 /* RecurringRuleTests.swift */,
 				D02F4FC3FECFBD3BE54DF922 /* SuishoujiImporterTests.swift */,
+				8952062DFA6AFEBD6448FDC3 /* SuishoujiSplitImportTests.swift */,
 				B0D36EDD343263C3895B6E95 /* TransactionMetadataJournalTests.swift */,
 				BB702F475903001796F6EF43 /* TransactionWriterTests.swift */,
 			);
@@ -1556,6 +1562,7 @@
 				E2B93C7E15DED8AFDFC87079 /* StatisticsView.swift in Sources */,
 				F44167CE0271CB39D079B28D /* SuishoujiImportView.swift in Sources */,
 				A3146A87F9EEE6000087161C /* SuishoujiImporter.swift in Sources */,
+				04A9D904756BF7BDD6D61E8D /* SuishoujiSplitConfig.swift in Sources */,
 				6A833CC563AF3408ABD81894 /* SyncApplier.swift in Sources */,
 				CB0219899DB1111DED0276E9 /* SyncEngine.swift in Sources */,
 				DBD4F4CD15A55916AD9C6305 /* SyncTransport.swift in Sources */,
@@ -1626,6 +1633,7 @@
 				F26122534B46F56D1BFE11FE /* RecurringRuleTests.swift in Sources */,
 				9634FBC128DD3901B3AA812C /* SuishoujiFixture.swift in Sources */,
 				067F0578CA801A7265831889 /* SuishoujiImporterTests.swift in Sources */,
+				B9B5B61BF284DC827DE7A7AC /* SuishoujiSplitImportTests.swift in Sources */,
 				FB609F769FBC37418D50FC36 /* TransactionMetadataJournalTests.swift in Sources */,
 				9728196AE67C90EAB4DD13BC /* TransactionWriterTests.swift in Sources */,
 			);

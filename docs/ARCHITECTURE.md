@@ -125,7 +125,7 @@ erDiagram
    - 属性：名称、分组（资金/信用/充值/理财/应收/应付）、余额、图标、货币、排序号 `sortOrder`。
    - 状态位：`isArchived`（归档隐藏）、`excludeFromTotal`（不计入总资产）、`noUsedToRecord`（记账时禁用）。
 3. **[`Category`](file:///Users/yusir/my_project/love-tool/LoveTool/Core/Database/LedgerModels.swift)**：二级树状分类体系，支持父子级联、SF Symbols 原生图标与内置品牌 Logo。
-4. **[`LedgerEntry`](file:///Users/yusir/my_project/love-tool/LoveTool/Core/Database/LedgerModels.swift)**：单笔交易业务实体，包含主金额、收支类型（支出/收入/转账/退款）、发生时间、备注、关联退款 ID、报销状态。
+4. **[`LedgerEntry`](file:///Users/yusir/my_project/love-tool/LoveTool/Core/Database/LedgerModels.swift)**：单笔交易业务实体，包含主金额、收支类型（支出/收入/转账/退款/调整）、发生时间、备注与来源标识；关联退款 ID、标签、报销状态及附件票据保存在 `TransactionMetadataStore` 独立文件元数据中（不新增 SwiftData 字段）。
 5. **[`LedgerPosting`](file:///Users/yusir/my_project/love-tool/LoveTool/Core/Database/LedgerModels.swift)**：分录原子记录。一笔转账由两条分录组成（转出账户 `-amount`，转入账户 `+amount`），转账手续费单独生成支出分录，确保各账户余额严格受分录加总驱动。
 6. **[`RecurringRule`](file:///Users/yusir/my_project/love-tool/LoveTool/Features/Recurring/RecurringModels.swift)**（Schema V4 新增）：周期记账规则实体，记录预定名称、金额、收支类型、分类、出入账户、执行周期（每天/每周/每月/每年）、执行时间（时:分）、起始与截止时间、上次执行时间戳（`lastExecutedAt`）、自动记账与系统日历通知开关。
 
@@ -141,7 +141,8 @@ erDiagram
 * **月度总览卡片与数据隔离**：展示选中月份的总支出、总收入与结余；普通流水只归属主账本，跨账本转账由 `LedgerScope` 根据两端 Posting 账户归属在两个账本中可见，但仍只保存一条 `LedgerEntry`。支持月份前后快捷切换与日历视图。`ActiveLedgerManager` 采用内存引用缓存，杜绝重复 Fetch 数据库。
 * **按日流水预计算与高性能分组**：流水在 `TransactionRows` 初始化时一次性完成 `TransactionDayGroup` 预计算与日汇总格式化，并复用 `LedgerMonthProjection.summary` 避免重复月度汇总；滚动时 0 额外 CPU 排序开销，仅对每日末行应用底部圆角裁剪，行内无障碍标签复用已格式化金额文本。
 * **Tab 懒挂载与视图隔离 (`LedgerToolView.swift`)**：账本/资产/统计三个 Tab 采用 `mountedTabs` 首次选中再挂载，首次挂载后常驻保留滚动与导航栈状态；`RootTabContent` 与 `BottomTabButton` 遵循 `Equatable` 隔离无关状态刷新。`LedgerMonthContent` 的 SwiftData `@Query` 配置 `relationshipKeyPathsForPrefetching = [\.postings]`；点击总支出卡片跳转的 `TransactionListView` 延迟构造，并在列表页使用 `navigationDestination(item:)` 替代每行预创建 `TransactionDetailView`。
-* **多账本切换与管理优化 (`LedgerManagementViews.swift`)**：`LedgerSwitcherSheet` 月度收支汇总采用单次分组遍历；新建账本复制源流水数使用 `fetchCount` 不加载实体数组；`LedgerManagementView` 通过 `LedgerVisibleCountCache` 复用 `LedgerScope.visibleEntryCounts(...)` 在 `allEntries` 变化时单次遍历算出全部账本计数。
+* **多账本切换与管理优化 (`LedgerManagementViews.swift`)**：`LedgerSwitcherSheet` 月度收支汇总采用单次分组遍历，并统一按退款当月冲减支出（`expense -= refund`）；新建账本复制源流水数使用 `fetchCount` 不加载实体数组；`LedgerManagementView` 通过 `LedgerVisibleCountCache` 复用 `LedgerScope.visibleEntryCounts(...)` 在 `allEntries` 变化时单次遍历算出全部账本计数。
+* **退款统计与支出明细一致性**：`LedgerMath`、`GlobalSearchView`、`AIBatchTransactionCardView`、`LedgerSwitcherSheet` 与 `StatisticsView` 统一按退款当月冲减支出（不截断为 0）；首页「总支出」卡片打开的 `TransactionListView` 一并纳入 `.refund` 冲减流水并展示净支出合计。
 * **交互、手势与弹窗提升**：
   - 流水项支持左滑快捷操作（复制、退款、删除）。
   - 点击流水项展开全功能详情与编辑页。
@@ -338,8 +339,10 @@ erDiagram
 ### 4.10 随手记 Excel 导入 (`Migration/`、`Features/Settings/SuishoujiImportView.swift`)
 * **完整流程**：设置 → 账单导入 → 系统文件选择器选择 `.xlsx` → 查看文件统计与逐笔流水 → 选择目标账本 → 逐个核对账户名称、分组、期初余额、净变动、导入后余额 → 二次确认 → 完成页。支持重新选择、取消与错误提示，未完成核对时禁用导入。
 * **本地解析**：`XLSXReader.swift` 使用系统 zlib 和 XMLParser 在内存读取 ZIP/OOXML，支持 stored/deflate、sharedStrings、inlineStr、稀疏列与 workbook relationship 路由；校验 CRC、目录与边界，禁止外部 XML 实体、加密/分卷文件，限制输入 30 MB、解压总量 120 MB。
-* **格式范围**：`SuishoujiParser` 通过中文列名解析支出、收入、转账、退款、负债变更、债权变更，当前仅支持 CNY 和 `yyyy-MM-dd HH:mm:ss` 日期（中国标准时间）。空白行忽略，未知非空工作表、未知类型、缺列、异常金额/日期/账户等按工作表和行号报告并阻止整批导入；公式及错误单元格不能充当有效字段。单次最多 10 万条。
-* **金额语义**：Decimal + MoneyValue 转换整数分；文本金额输入兼容半角句点 `.`、中文句号 `。` 与全角句点 `．`，仅容忍 Excel 数字表示中的极小尾差（例如 17.670000000000002），不接受实际超过两位的小数。支出减少账户余额、收入增加余额，保留零金额与负数冲销。退款表金额取相反数（包括正金额冲销退款），与源文件退款辅助列一致。转账保留一笔账目与两条相反分录。负债变更按原有符号减少余额，债权变更按原有符号增加余额，均映射为 adjustment，不计入收支；双账户债务变更暂拒绝并提示核对。
+* **格式范围**：`SuishoujiParser` 通过中文列名解析支出、收入、转账、退款、余额变更、负债变更、债权变更 7 类交易，当前仅支持 CNY 和 `yyyy-MM-dd HH:mm:ss` 日期（中国标准时间）；退款/变更类型优先读 `账户1`，缺省回退 `支出账户`/`收入账户`。空白行忽略，未知非空工作表、未知类型、缺列、异常金额/日期/账户等按工作表和行号报告并阻止整批导入（启用按记账人归集待核对账户策略时允许历史缺失账户）；公式及错误单元格不能充当有效字段。单次最多 10 万条。
+* **金额语义**：Decimal + MoneyValue 转换整数分；文本金额输入兼容半角句点 `.`、中文句号 `。` 与全角句点 `．`，仅容忍 Excel 数字表示中的极小尾差（例如 17.670000000000002），不接受实际超过两位的小数。支出减少账户余额、收入增加余额，保留零金额与负数冲销。退款表金额取相反数（包括正金额冲销退款），写入 `sourceType = 4`，统计口径统一按退款当月冲减支出（不截断为 0）。转账保留一笔账目与两条相反分录。余额变更按原有带符号金额调整余额，负债变更按原有符号减少余额，债权变更按原有符号增加余额，均映射为 adjustment，不计入收支；双账户债务或余额变更暂拒绝并提示核对。
+* **通用多账本拆分与校准（`SuishoujiSplitConfig.swift`）**：保持单账本默认导入向后兼容，另支持通过纯数据驱动的 `SuishoujiImportSplitConfig` JSON 配置完成多账本拆分导入（`suishouji.xlsx.v3`，不含任何个人规则硬编码）。支持目标账本复用或新建（自动播种 162 项默认分类）、账户归并、通用账户按备注关键字/记账人拆账、缺失账户归集待核对账户、显式分组覆盖、`includesInNetWorth` 开关及逐账户目标余额期初校准（生成早于最早流水的 `.adjustment` 流水）。跨账本转账保留单一 `LedgerEntry(kind: .transfer)` + 双边 `Posting`，由 `LedgerScope` 提供双端可见性；落库后基于独立 `ModelContext` 回读输出四维对账报告 `SuishoujiReconciliationReport`（原始笔数守恒、7 类金额守恒、转账双边分录守恒及逐账户余额校验）。
+* **账户分组推荐**：`AccountGroup.recommended` 仅使用公共目录与通用词典，优先识别「储蓄卡」「借记卡」为资金账户，扩展人寿/重疾/养老金/公积金/定期/网商归理财账户、贷款归信用账户（房贷保持应付账户）。
 * **账户确认**：文件不包含可靠的期初/当前余额，因此显示的默认零期初需用户逐个确认或修改；欠款用负数。每个来源账户创建新账户，不自动合并既有账户；加载文件时与目标账本同名的账户自动增加“随手记”后缀，用户可改名。切换账本或编辑后若重名则即时提示、禁用导入，并在提交时再次校验。默认账户分组由现有规则推荐，用户可修改。导入后的 `currentBalanceMinor` 必须等于 `LedgerMath.balanceMinor`。
 * **数据保存与审计**：保留一级/二级分类关系、日期、备注；成员、商家、项目分类、项目、记账人及来源行追加到备注。使用现有 Ledger/Account/LedgerCategory/LedgerEntry/Posting/ImportReceipt，无 Schema 变更。解析与数据库批量写入在后台执行，独立 ModelContext 关闭 autosave，全部实体与同步 ChangeEvent 同一事务提交，失败 rollback；提交成功后回到主线程保存账户分组元数据和广播同步事件，刷新交易目录并失效全局搜索索引。
 * **分类复用与配图**：在目标账本复用同向、同父路径、精确同名的活跃分类。同一路径有多个活跃分类时按分类顺序选首项，二级沿所选父类匹配。新分类按精确路径或中文名、明确别名、父场景、收支通用图四级决策，写入 `asset:<稳定键>`。162 个默认路径和 13 幅新图直接使用批准的资产键，兼容旧键及常用名称别名。没有精确路径的「三餐」「早午晚餐」使用餐具图标。需要补图的已有分类在确认页展示当前存储的图标和推荐图标，可逐个、全选或全不选，初始未勾选。提交时重新校验同一分类和旧值，只改仍匹配的勾选项。完成页汇总新建、复用、补图和通用图标数，提供直达分类管理。
@@ -349,7 +352,7 @@ erDiagram
 * **测试隔离**：`TestSupport/SuishoujiFixture.swift` 生成不含用户真实数据的六类型 XLSX 测试夹具；模拟器 Debug 启动环境变量可将夹具放到应用 Documents，用真实文件选择器完成 XCUITest。已移除读取本机真实账单的测试；所有自动化仅使用独立合成夹具，不访问个人导出文件。
 
 ### 4.11 导入历史与撤回 (`ImportHistoryView.swift`、`ImportWithdrawal.swift`)
-* **入口与状态**：账单导入页和设置中最近导入记录均提供“导入历史与撤回”。列表展示来源文件、时间、笔数及已导入/已撤回状态。支持本机随手记 v1/v2 导入收据；iCost 迁移记录可查看但不支持此撤回引擎。
+* **入口与状态**：账单导入页和设置中最近导入记录均提供“导入历史与撤回”。列表展示来源文件、时间、笔数及已导入/已撤回状态。支持本机随手记 v1/v2/v3 导入收据（其中 v3 为多账本拆分批次，撤回时会一并清理本批跨账本转账、期初校准流水、未使用账户与分类，并在安全保留至少一个账本的前提下删除本批新建且已清空的账本）；iCost 迁移记录可查看但不支持此撤回引擎。
 * **影响预览**：执行前重新读取批次数据，展示删除流水数、此前已删除笔数、删除/保留的账户与分类数量，以及各账户当前余额与撤回后余额。未使用的导入账户连同期初余额删除；后续已使用或修改的账户保留，仅移除本批次分录影响，期初余额和后续流水保留。
 * **保护规则**：以原始导入同步快照校验本批次流水。流水被编辑、附加标签/图片/关联信息、有后续退款等引用、基线记录不完整或余额不一致时，展示阻止原因，不执行整批撤回。后续普通账目、周期规则引用的账户/分类及分类祖先保留；账户依赖同时匹配规则的 ID 与名称，兼容周期引擎的名称回退。修改过的账户/分类也保留。导入后已经单独删除的流水计入“此前已删除”，不重复扣减余额。
 * **补图撤回**：复用类别保持原身份，只有本批新建类别进入本批可删候选。已确认的补图在原收据中记录前后值，撤回时仅当图标仍为这批写入的值才还原旧值并发布分类 upsert。后续编辑优先保留。收据元数据随同导入事务保存，继续使用财务 Schema V4。

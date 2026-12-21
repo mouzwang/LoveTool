@@ -73,11 +73,12 @@ enum AccountGroup: String, Codable, CaseIterable, Identifiable {
         }
 
         let value = "\(typeName) \(name)".lowercased()
+        if value.contains("储蓄卡") || value.contains("借记卡") { return .funds }
         if value.contains("应收") || value.contains("借出") { return .receivable }
-        if value.contains("应付") || value.contains("借入") || value.contains("房贷") || value.contains("贷款") { return .payable }
-        if value.contains("信用") || value.contains("花呗") || value.contains("月付") || value.contains("白条") { return .credit }
+        if value.contains("应付") || value.contains("借入") || value.contains("房贷") { return .payable }
+        if value.contains("信用") || value.contains("花呗") || value.contains("月付") || value.contains("白条") || value.contains("贷款") { return .credit }
         if value.contains("充值") || value.contains("饭卡") || value.contains("公交卡") || value.contains("会员卡") { return .recharge }
-        if value.contains("基金") || value.contains("股票") || value.contains("投资") || value.contains("理财") || value.contains("保险") { return .investment }
+        if value.contains("保险") || value.contains("人寿") || value.contains("重疾") || value.contains("养老金") || value.contains("公积金") || value.contains("基金") || value.contains("股票") || value.contains("定期") || value.contains("投资") || value.contains("理财") || value.contains("网商") { return .investment }
         return .funds
     }
 }
@@ -693,4 +694,212 @@ struct BankOption: Identifiable, Hashable {
         let groups = Dictionary(grouping: Array(allBanks.dropFirst(common.count))) { $0.firstLetter }
         return groups.map { (letter: $0.key, banks: $0.value) }.sorted { $0.letter < $1.letter }
     }()
+}
+
+struct AccountVisualMatch: Equatable, Sendable {
+    let systemSymbol: String
+    let colorHex: String
+    let assetName: String?
+}
+
+/// Pure generic bank, wallet, and financial-product icon/color matcher.
+/// Contains zero personal account names or identifiers.
+enum AccountBrandMatcher {
+    static let legacyImportPlaceholderColorHex = "568BFF"
+    static let legacyImportPlaceholderSymbols: Set<String> = ["creditcard", "building.columns", "banknote"]
+
+    private static let bankAssetsSortedLongest: [(name: String, asset: String)] = BankOption.allBanks
+        .filter { $0.name != "其他银行" }
+        .compactMap { bank in bank.brandAssetName.map { (bank.name, $0) } }
+        .sorted { $0.name.count > $1.name.count }
+
+    // Common generic Chinese bank abbreviations mapped to existing BankOption asset IDs.
+    private static let bankShortAliases: [(keyword: String, asset: String, colorHex: String)] = [
+        ("招行", "bank-logo-005", "D92A2A"),
+        ("招商", "bank-logo-005", "D92A2A"),
+        ("工行", "bank-logo-002", "C7000B"),
+        ("工商", "bank-logo-002", "C7000B"),
+        ("建行", "bank-logo-003", "0066B3"),
+        ("建设", "bank-logo-003", "0066B3"),
+        ("农行", "bank-logo-004", "009174"),
+        ("农业", "bank-logo-004", "009174"),
+        ("交行", "bank-logo-007", "003B8E"),
+        ("交通", "bank-logo-007", "003B8E"),
+        ("中信", "bank-logo-006", "D7000F"),
+        ("浦发", "bank-logo-008", "003A70"),
+        ("光大", "bank-logo-009", "6A1B9A"),
+        ("广发", "bank-logo-010", "C8102E"),
+        ("邮储", "bank-logo-011", "007E3E"),
+        ("邮政", "bank-logo-011", "007E3E"),
+        ("平安", "bank-logo-268", "FF6600"),
+        ("民生", "bank-logo-249", "00A88F"),
+        ("兴业", "bank-logo-367", "00468C"),
+        ("华夏", "bank-logo-161", "D7000F"),
+        ("宁波", "bank-logo-260", "E60012"),
+        ("微众", "bank-logo-333", "1E6BB8"),
+        ("网商", "bank-logo-332", "1677FF"),
+        ("众邦", "bank-logo-345", "1874CD"),
+        ("华兴", "bank-logo-099", "005BAC"),
+        ("金华", "bank-logo-201", "D89614"),
+        ("苏宁", "bank-logo-189", "0072C6"),
+        ("苏商", "bank-logo-189", "0072C6"),
+        ("杭州", "bank-logo-130", "00A0E9"),
+        ("上海", "bank-logo-299", "003B8E"),
+        ("北京", "bank-logo-030", "C8102E"),
+        ("南京", "bank-logo-254", "C8102E"),
+        ("苏州", "bank-logo-312", "008B5A"),
+        ("浙商", "bank-logo-399", "C8102E"),
+        ("新网", "bank-logo-360", "1677FF"),
+        ("百信", "bank-logo-025", "1677FF"),
+        ("亿联", "bank-logo-169", "1677FF"),
+        ("渤海", "bank-logo-036", "004B8D"),
+        ("恒丰", "bank-logo-139", "B8860B"),
+        ("汇丰", "bank-logo-163", "DB0011"),
+        ("花旗", "bank-logo-155", "003B70"),
+        ("渣打", "bank-logo-388", "0072AA"),
+        ("东亚", "bank-logo-073", "D7000F"),
+        ("江苏", "bank-logo-193", "C8102E"),
+        ("广州", "bank-logo-106", "C8102E"),
+        ("成都", "bank-logo-047", "D89614"),
+        ("重庆", "bank-logo-052", "008B5A"),
+        ("厦门", "bank-logo-350", "005BAC"),
+        ("长沙", "bank-logo-040", "C8102E"),
+        ("青岛", "bank-logo-275", "0066B3"),
+        ("温州", "bank-logo-337", "D89614"),
+        ("台州", "bank-logo-319", "0066B3"),
+        ("绍兴", "bank-logo-301", "005BAC"),
+        ("嘉兴", "bank-logo-176", "005BAC"),
+        ("湖州", "bank-logo-153", "008B5A"),
+        ("中行", "bank-logo-001", "B50026"),
+        ("中国", "bank-logo-001", "B50026"),
+    ]
+
+    private static let priorityFinancialRules: [(keywords: [String], asset: String, colorHex: String)] = [
+        (["人寿", "重疾", "寿险", "财险", "医疗险", "保险"], "account-type-insurance", "4C7DF0"),
+        (["养老金"], "account-type-pension", "FF9800"),
+        (["公积金"], "account-type-provident-fund", "4C7DF0"),
+        (["医保"], "account-type-medical-card", "4CAF50"),
+        (["基金"], "account-type-fund", "F4A522"),
+        (["股票", "证券"], "account-type-stock", "E85B51"),
+        (["黄金"], "account-type-gold", "D4AF37"),
+        (["期货"], "account-type-futures", "FF6F00"),
+        (["理财通"], "account-type-tencent-lc", "1A6EE0"),
+    ]
+
+    private static let walletAndCreditRules: [(keywords: [String], asset: String, colorHex: String)] = [
+        (["花呗"], "account-type-huabei", "1677FF"),
+        (["借呗"], "account-type-jiebei", "1677FF"),
+        (["余额宝"], "account-type-alipay-yuebao", "1677FF"),
+        (["余利宝"], "account-type-alipay-yulibao", "1677FF"),
+        (["小荷包"], "account-type-alipay-xiaohebao", "1677FF"),
+        (["蚂蚁财富"], "account-type-ant-fortune", "1677FF"),
+        (["支付宝"], "account-type-alipay", "1677FF"),
+        (["零钱通"], "account-type-wechat-lingqiantong", "20BE63"),
+        (["微信分付", "分付"], "account-type-wechat-fenfu", "20BE63"),
+        (["微信"], "account-type-wechat", "20BE63"),
+        (["微粒贷"], "account-type-weilidai", "20BE63"),
+        (["京东白条", "白条"], "account-type-jd-baitiao", "E32119"),
+        (["京东金条", "金条"], "account-type-jd-jintiao", "E32119"),
+        (["京东小金库", "小金库"], "account-type-jd-xiaojinku", "E32119"),
+        (["京东金融"], "account-type-jd-finance", "E32119"),
+        (["京东超市卡"], "account-type-jd-super", "E32119"),
+        (["京东e卡", "京东卡", "e卡"], "account-type-jd-card", "E32119"),
+        (["天猫超市卡"], "account-type-tmall-super", "FF0036"),
+        (["抖音月付", "抖音/美团月付"], "account-type-douyin-monthly", "000000"),
+        (["美团月付", "月付"], "account-type-meituan-monthly", "FFC300"),
+        (["放心借"], "account-type-douyin-fangxinjie", "000000"),
+        (["抖音"], "account-type-douyin-wallet", "000000"),
+        (["美团借钱"], "account-type-meituan-borrow", "FFC300"),
+        (["美团"], "account-type-meituan-wallet", "FFC300"),
+        (["饿了么"], "account-type-eleme-wallet", "0097FF"),
+        (["飞猪"], "account-type-fliggy-wallet", "FF6B00"),
+        (["云闪付"], "account-type-unionpay", "E60012"),
+        (["qq钱包", "qq"], "account-type-qq-wallet", "12B7F5"),
+        (["数字人民币"], "account-type-digital-rmb", "C8102E"),
+        (["现金"], "account-type-cash-wallet", "F6B51F"),
+        (["公交卡", "交通卡"], "account-type-transit-card", "4C7DF0"),
+        (["饭卡"], "account-type-meal-card", "F6B51F"),
+        (["话费"], "account-type-phone-bill", "4CAF50"),
+        (["会员卡"], "account-type-vip-card", "9C27B0"),
+        (["加油卡"], "account-type-gas-card", "FF5722"),
+        (["押金"], "account-type-deposit", "607D8B"),
+        (["apple id"], "account-type-apple-id", "333333"),
+    ]
+
+    static func isLegacyImportPlaceholder(systemSymbol: String, colorHex: String, typeName: String) -> Bool {
+        let matchesColor = colorHex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == legacyImportPlaceholderColorHex
+        let matchesSymbol = legacyImportPlaceholderSymbols.contains(systemSymbol)
+        let matchesGroupType = AccountGroup.allCases.contains { $0.title == typeName }
+        return matchesColor && matchesSymbol && matchesGroupType
+    }
+
+    static func match(name: String, group: AccountGroup, typeName: String = "") -> AccountVisualMatch {
+        let normalized = "\(name)".trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let isDebitLike = normalized.contains("储蓄卡") || normalized.contains("借记卡")
+
+        // 1. Insurance / pension / provident fund / investment products take precedence over bank prefixes.
+        for rule in priorityFinancialRules {
+            if rule.keywords.contains(where: { normalized.contains($0) }) {
+                return AccountVisualMatch(systemSymbol: rule.asset, colorHex: rule.colorHex, assetName: rule.asset)
+            }
+        }
+        if !isDebitLike && normalized.contains("房贷") {
+            return AccountVisualMatch(systemSymbol: "account-type-loan", colorHex: "55585E", assetName: "account-type-loan")
+        }
+
+        // 2. Payment wallets, credit products, and prepaid cards.
+        for rule in walletAndCreditRules {
+            if rule.keywords.contains(where: { normalized.contains($0) }) {
+                return AccountVisualMatch(systemSymbol: rule.asset, colorHex: rule.colorHex, assetName: rule.asset)
+            }
+        }
+
+        // 3. Full bank catalog match (longest-first substring), then common generic bank abbreviations.
+        for bank in bankAssetsSortedLongest {
+            if normalized.contains(bank.name.lowercased()) {
+                return AccountVisualMatch(systemSymbol: bank.asset, colorHex: "68707C", assetName: bank.asset)
+            }
+        }
+        for alias in bankShortAliases {
+            if normalized.contains(alias.keyword) {
+                return AccountVisualMatch(systemSymbol: alias.asset, colorHex: alias.colorHex, assetName: alias.asset)
+            }
+        }
+
+        // 4. Generic financial product fallbacks before group defaults.
+        if normalized.contains("朝朝盈") || normalized.contains("理财") || normalized.contains("投资") {
+            return AccountVisualMatch(systemSymbol: "account-type-other-investment", colorHex: "2E75D4", assetName: "account-type-other-investment")
+        }
+        if normalized.contains("定期") || normalized.contains("定存") {
+            return AccountVisualMatch(systemSymbol: "account-type-fixed-deposit", colorHex: "2E75D4", assetName: "account-type-fixed-deposit")
+        }
+        if normalized.contains("贷款") || normalized.contains("借款") {
+            return AccountVisualMatch(systemSymbol: "account-type-loan", colorHex: "55585E", assetName: "account-type-loan")
+        }
+        if normalized.contains("信用卡") {
+            return AccountVisualMatch(systemSymbol: "account-type-credit-card", colorHex: "E34B4B", assetName: "account-type-credit-card")
+        }
+        if isDebitLike || normalized.contains("银行卡") {
+            return AccountVisualMatch(systemSymbol: "account-type-debit-card", colorHex: "4C7DF0", assetName: "account-type-debit-card")
+        }
+        if normalized.contains("存折") {
+            return AccountVisualMatch(systemSymbol: "account-type-passbook", colorHex: "8B4513", assetName: "account-type-passbook")
+        }
+
+        // 5. Group-level colored bundled icon fallback (avoids uniform blue).
+        switch group {
+        case .funds:
+            return AccountVisualMatch(systemSymbol: "account-type-other-funds", colorHex: "F6B51F", assetName: "account-type-other-funds")
+        case .credit:
+            return AccountVisualMatch(systemSymbol: "account-type-other-credit", colorHex: "E34B4B", assetName: "account-type-other-credit")
+        case .recharge:
+            return AccountVisualMatch(systemSymbol: "account-type-other-recharge", colorHex: "F6B51F", assetName: "account-type-other-recharge")
+        case .investment:
+            return AccountVisualMatch(systemSymbol: "account-type-other-investment", colorHex: "2E75D4", assetName: "account-type-other-investment")
+        case .receivable:
+            return AccountVisualMatch(systemSymbol: "account-type-other-receivable", colorHex: "45C69B", assetName: "account-type-other-receivable")
+        case .payable:
+            return AccountVisualMatch(systemSymbol: "account-type-other-payable", colorHex: "55585E", assetName: "account-type-other-payable")
+        }
+    }
 }

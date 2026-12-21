@@ -45,7 +45,11 @@ final class SuishoujiImporterTests: XCTestCase {
         let entries = try fresh.fetch(FetchDescriptor<LedgerEntry>())
         for entry in entries { for posting in entry.postings { XCTAssertEqual(posting.createdAt, entry.occurredAt) } }
         XCTAssertEqual(entries.first { $0.kind == .transfer }?.postings.reduce(0) { $0 + $1.amountMinor }, 0)
-        XCTAssertEqual(LedgerMath.daySummary(entries: entries), LedgerMonthSummary(expenseMinor: 1234, incomeMinor: 10234))
+        XCTAssertEqual(LedgerMath.daySummary(entries: entries), LedgerMonthSummary(expenseMinor: 1000, incomeMinor: 10000))
+        XCTAssertEqual(LedgerMath.daySummary(entries: entries).balanceMinor, 9000)
+        XCTAssertEqual(entries.first { $0.kind == .refund }?.sourceType, 4)
+        XCTAssertEqual(entries.first { $0.kind == .transfer }?.sourceType, 3)
+        XCTAssertEqual(entries.first { $0.kind == .adjustment }?.sourceType, 5)
         XCTAssertEqual(try fresh.fetchCount(FetchDescriptor<Posting>()), 7)
         XCTAssertEqual(try fresh.fetchCount(FetchDescriptor<ImportReceipt>()), 1)
         XCTAssertGreaterThan(try fresh.fetchCount(FetchDescriptor<ChangeEvent>()), 6)

@@ -130,7 +130,7 @@ struct LedgerSwitcherSheet: View {
         totals.reserveCapacity(ledgers.count)
 
         for entry in monthEntries {
-            guard entry.kind == .expense || entry.kind == .income else { continue }
+            guard entry.kind == .expense || entry.kind == .income || entry.kind == .refund else { continue }
             let targetIDs: [UUID]
             if let entryLedger = entry.ledger {
                 if entryLedger.isDefault {
@@ -149,6 +149,8 @@ struct LedgerSwitcherSheet: View {
                 var bucket = totals[id] ?? (expense: 0, income: 0)
                 if entry.kind == .expense {
                     bucket.expense += entry.amountMinor
+                } else if entry.kind == .refund {
+                    bucket.expense -= entry.amountMinor
                 } else {
                     bucket.income += entry.amountMinor
                 }

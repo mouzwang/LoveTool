@@ -23,6 +23,64 @@
 
 ---
 
+### [2026-12-21] 修复撤回导入时因账户排序变更残留 0 元空账户及导入后空账本防呆切换
+
+* **变更类型**：Bugfix / Tests
+* **变动范围**：`LoveTool/Migration/ImportWithdrawal.swift`、`LoveTool/Features/Settings/SuishoujiImportView.swift`、`LoveToolTests/SuishoujiSplitImportTests.swift`、`docs/CHANGELOG.md`。
+* **核心内容与设计决策**：
+  1. `ImportWithdrawal.plan` 在判断导入账户是否被用户修改时忽略 `sortOrder` 字段变化——避免用户仅在「账户排序」页面拖动顺序后撤回导入，导致整批流水清空却残留一批无分录的 0 元空账户（同时阻止同名二次重导）。
+  2. `SuishoujiImportView.commitSplit` 落库成功后，若当前活跃账本仍为空（0 账户且 0 流水），使用独立只读 `ModelContext` 计数确认后自动切换至本次导入的首个目标账本，防止停留在空默认账本造成误解。
+* **验证结果**：Xcode 27.3 + iPhone 16 / iOS 18.0 模拟器：`ImportWithdrawalTests`、`SuishoujiImporterTests`、`SuishoujiSplitImportTests`（新增排序后撤回无残留并重导测试）及 `SuishoujiImportUITests` 回归通过；真机 `Debug-iphoneos` 重新构建并严格校验签名后覆盖安装验证。
+
+---
+
+### [2026-12-21] 随手记导入账户通用银行/支付/金融品牌 Logo 智能匹配
+
+* **变更类型**：Bugfix / Feature / Tests
+* **变动范围**：`LoveTool/Domain/LedgerEnums.swift`、`LoveTool/Features/Ledger/Accounts/AccountCreationFlowView.swift`、`LoveTool/Migration/SuishoujiImporter.swift`、`LoveToolTests/SuishoujiSplitImportTests.swift`、`LoveToolUITests/SuishoujiImportUITests.swift`、`docs/CHANGELOG.md`。
+* **核心内容与设计决策**：
+  1. 新增纯通用 `AccountBrandMatcher`（零个人规则），复用现有 `BankOption.allBanks` 与 `account-type-*` 资源：优先识别保险/人寿/重疾/养老金/公积金/医保/基金/股票/黄金/期货/理财通/房贷（含「储蓄卡/借记卡」的银行卡不被房贷误判），再匹配支付钱包/信用产品/充值卡，再按银行全名与通用简称匹配 `bank-logo-*`（如招商/招行、工商/工行、中国/中行、交通/交行、中信、宁波、微众、网商、众邦、华兴、金华、苏宁/苏商等），最后回退至各分组彩色图标。
+  2. `SuishoujiImporter` 单账本与多账本拆分路径均在导入时持久化匹配的 `systemSymbol` 与 `colorHex`（替换原硬编码蓝色占位 `568BFF`）。
+  3. `LedgerAccountIconResolver` 补齐 `bank-logo-*` 识别，并仅对旧导入默认占位账户（`colorHex == "568BFF"` 且 `systemSymbol` 为通用占位且 `typeName` 为分组标题）自动回退解析品牌 Logo，**不修改数据库、不改 Schema V4、不覆盖用户手动自定义的图标与颜色**，已导入真机账户无需重导即可即时生效。
+* **验证结果**：Xcode 27.3 + iPhone 16 / iOS 18.0 模拟器：`BootstrapPrivacyTests` 2/2、`SuishoujiImporterTests` 7/7、`SuishoujiSplitImportTests` 4/4（含品牌简称、保险优先防误判、已导入占位回退及不覆盖自定义图标）、`SuishoujiImportUITests/testDualLedgerSplitImportPreviewReconcileAndWithdraw` 1/1 全部通过；目检 `qa-08-accounts-logos.png` 确认银行/花呗/保险均为真实彩色品牌 Logo；真机 `Debug-iphoneos` 重新构建并严格校验签名。
+
+---
+
+### [2026-12-21] 修复真机「账单导入」JSON 拆分配置文件灰显无法选中
+
+* **变更类型**：Bugfix
+* **变动范围**：`LoveTool/Features/Settings/SuishoujiImportView.swift`、`docs/CHANGELOG.md`。
+* **核心内容与设计决策**：
+  1. 将原本依赖动态 `activeFilePicker` 切换 `allowedContentTypes` 的单一 `.fileImporter` 拆分为两个挂载于独立隐藏子视图、各自持有静态稳定 `allowedContentTypes` 的 `.fileImporter`（表格选择器放行 `xlsx` / `org.openxmlformats.spreadsheetml.sheet` / `.data`；JSON 配置选择器放行 `.json` / `.plainText` / `.utf8PlainText` / `.data` / `.item`），彻底避免 iOS 18 缓存首次挂载时的 `.xlsx` 过滤器导致 `.json` 灰显，同时避免同视图双 `.fileImporter` 冲突。
+  2. 回调内按模式严格校验文件类型并给出中文提示；新增内存缓存 `cachedWorkbookData` / `cachedWorkbookName`，保证「先选 xlsx 再选 json」、「先选 json 再选 xlsx」及清除配置切换回单账本三种顺序均可靠重算，不受安全作用域 URL 过期影响。
+* **验证结果**：Xcode 27.3 + iPhone 16 / iOS 18.0 模拟器：`SuishoujiImporterTests` 7/7、`SuishoujiSplitImportTests` 2/2、`SuishoujiImportUITests` 5/5 分批全部通过（同步收紧 `SuishoujiImportUITests.scrollTo` 以避免底部按钮贴近 Home Indicator 时误点）；真机 `Debug-iphoneos` 产物重新构建并通过 `codesign --verify --deep --strict` 校验。
+
+---
+
+### [2026-12-21] 退款按当月冲减支出统一口径与随手记通用多账本拆分导入
+
+* **变更类型**：Feature / Bugfix / Refactor / Tests
+* **变动范围**
+  * 领域与分组：`LoveTool/Domain/{LedgerMath,LedgerEnums}.swift`。
+  * 统计与展示：`LoveTool/Features/Ledger/{GlobalSearchView,LedgerManagementViews,LedgerHomeView}.swift`、`LoveTool/Features/Ledger/AIAssistant/AIAssistantView.swift`。
+  * 导入与撤回：`LoveTool/Migration/{SuishoujiSplitConfig,SuishoujiImporter,ImportWithdrawal}.swift`。
+  * UI 与入口：`LoveTool/Features/Settings/{SuishoujiImportView,ImportHistoryView}.swift`、`LoveTool/App/LoveToolApp.swift`、`.gitignore`。
+  * 工程与测试：`LoveTool.xcodeproj/project.pbxproj`、`LoveToolTests/{LedgerMathTests,SuishoujiImporterTests,SuishoujiSplitImportTests}.swift`、`LoveToolUITests/SuishoujiImportUITests.swift`。
+  * 文档：`docs/{ARCHITECTURE,CHANGELOG}.md`。
+* **核心内容与设计决策**
+  1. **退款统计统一改为按退款当月冲减支出**：`LedgerMath` 的 `LedgerSummaryTotals` 将 `.refund` 改为扣减 `expenseMinor`（不截断为 0，允许跨月退款形成负净支出），保持 `balanceMinor = incomeMinor - expenseMinor` 守恒；同步统一 `GlobalSearchView`、`AIBatchTransactionCardView` 与 `LedgerSwitcherSheet`（修复原漏算 `.refund` 问题）；`LedgerHomeView` 补齐退款行无障碍朗读 `+` 号，首页支出明细页纳入退款冲减行并显示净支出合计。
+  2. **通用账户分组推荐优化**：`AccountGroup.recommended` 优先匹配「储蓄卡」「借记卡」为 `.funds`，扩展「人寿 / 重疾 / 养老金 / 公积金 / 定期 / 网商」归 `.investment`、「贷款」归 `.credit`（「房贷」保持 `.payable`），不含任何个人规则。
+  3. **随手记通用多账本拆分与校准导入**：新增 `余额变更`（带符号 `.adjustment`）、退款/变更账户列回退、`.refund` 写入 `sourceType = 4`；新增纯数据驱动的 `SuishoujiImportSplitConfig`（支持 JSON 导入、多目标账本复用或新建并播种 162 项分类、账户归并、通用账户拆账、缺失账户按记账人归待核对账户、显式分组与不计入总资产开关、期初余额校准、原生单笔跨账本转账）与落库回读的四维对账报告 `SuishoujiReconciliationReport`；`ImportWithdrawal` 支持 `suishouji.xlsx.v3` 整批撤回（含跨账本转账、校准流水与空新建账本安全删除）。财务 Schema 保持 V4 不变。
+  4. **隐私隔离与 UI 对接**：`.gitignore` 新增 `origin_data` 与 `*.xlsx`；`SuishoujiImportView` 增加可选多账本拆分配置加载、7 类预览、分账本账户分组与「不计入资产」徽标、四维核验完成卡片。
+* **架构与功能同步说明**：已同步更新 `docs/ARCHITECTURE.md`（修正关联退款 ID 实际存储在文件元数据而非 `LedgerEntry` 字段的描述，并补充退款口径、账户推荐、余额变更与多账本拆分说明）。
+* **验证结果**：
+  * Xcode 27.3 (`Build 27C47`) + iPhone 16 / iOS 18.0 模拟器：`LoveTool`、`LoveToolWidget`（含 `Assets.xcassets` 与 Metal Toolchain 27C47）完整构建成功；全量 **`LoveToolTests` 182 / 182 全部通过（0 失败）**（同步修正了 `LedgerPerformanceBaselineTests.testMonthProjectionKeepsTieOrderAndSeparatesMidnight` 中旧的退款计入收入断言）。
+  * `SuishoujiImportUITests` 全部 5 项端到端 UI 测试分批全部通过（含单账本导入/持久/重复拦截、无效文件/取消、可选图标补配与管理、单账本撤回/重启/重导，以及新增的双账本拆分配置加载/7 类预览/落库/四维零误差对账摘要/账本切换器含退款/首页支出明细含退款冲减/多账本整批撤回）；真图自检期间发现并修复了 3 个真实问题：`SuishoujiImportView` 双 `.fileImporter` 冲突（合并为单一模式驱动）、四维零误差摘要误用红色 `AppTheme.income`（改为绿色 `AppTheme.expense`），以及 `LedgerHomeView` 支出明细 `navigationDestination` 嵌套在 `ScrollView` 内导致的跳转失效（提升至外层容器）。
+  * 逐张目检 `stage3-qa-screenshots/` 下的运行截图（拆分预览顶部/账户与不计入资产徽标、绿色四维零误差摘要、账本切换器、账本首页、本月支出明细、撤回预览与单账本回归），排版、色彩、数字与中文文案均无遮挡/错位/截断。
+  * 在独立临时内存库中用本工作区真实 Swift 代码完成大规模复杂表格四维零误差干跑对账、删空默认账本与整批撤回验证，报告仅存仓库外系统临时目录。
+
+---
+
 ### [2026-12-11] 随手记完整分类与 13 幅专用图标
 
 * **变更类型**：Feature / Compatibility / Tests

@@ -28,6 +28,7 @@ private struct ImportWithdrawalView: View {
     let receiptID: UUID
     @Environment(\.modelContext) private var context
     @Environment(TransactionCatalog.self) private var catalog
+    @Environment(ActiveLedgerManager.self) private var ledgerManager
     @State private var preview: ImportWithdrawalPreview?
     @State private var fileName = ""
     @State private var busy = false
@@ -54,6 +55,10 @@ private struct ImportWithdrawalView: View {
                     LabeledContent("保留后续使用或修改的账户", value: "\(preview.accounts.filter { !$0.willDelete }.count) 个")
                     LabeledContent("删除未使用分类", value: "\(preview.categoryCount) 个")
                     LabeledContent("保留分类", value: "\(preview.retainedCategoryCount) 个")
+                    if preview.deletedLedgersCount > 0 {
+                        LabeledContent("删除空新建账本", value: "\(preview.deletedLedgersCount) 个")
+                            .accessibilityIdentifier("withdraw-deleted-ledgers")
+                    }
                     Text("只撤回这个批次。后续新增的账目会保留；仍被使用或修改过的账户、分类也会保留。未使用的导入账户会连同期初余额一起移除。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -111,6 +116,7 @@ private struct ImportWithdrawalView: View {
         Task {
             do {
                 try await ImportWithdrawal.withdraw(preview, container: context.container)
+                _ = ledgerManager.resolveActiveLedger(in: context)
                 catalog.refresh(from: context)
                 withdrawn = true
             } catch { self.error = error.localizedDescription }
