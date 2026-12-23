@@ -795,16 +795,12 @@ struct TransactionRow: View {
     private static let mutedTagForeground = Color(hex: "A5A6A8")
     private static let mutedTagBackground = Color(hex: "F1F1F2")
 
-    private var accountText: String {
+    var accountText: String {
         let baseAccount: String
         if let accountDisplayText = entry.accountDisplayText, !accountDisplayText.isEmpty {
             baseAccount = accountDisplayText
-        } else if entry.kind == .transfer {
-            let source = entry.postings.first(where: { $0.amountMinor < 0 })?.account?.name ?? "未知账户"
-            let destination = entry.postings.first(where: { $0.amountMinor > 0 })?.account?.name ?? "未知账户"
-            baseAccount = "\(source) → \(destination)"
         } else {
-            baseAccount = entry.postings.first?.account?.name ?? "未关联账户"
+            baseAccount = TransactionAccountDisplay.text(kind: entry.kind, postings: entry.postings)
         }
 
         if showsLedger, let ledgerName = entry.ledger?.name, !ledgerName.isEmpty {

@@ -478,3 +478,45 @@ final class TransactionWriterTests: XCTestCase {
         XCTAssertEqual(MoneyValue.minorUnits(from: "0.0", allowsNegative: false), 0)
     }
 }
+
+@MainActor
+final class TransactionAccountDisplayTests: XCTestCase {
+    func testTransferAccountNamesAndMissingSides() {
+        let source = posting(-100, named: "账户A")
+        let destination = posting(100, named: "账户B")
+
+        assertText(TransactionAccountDisplay.text(kind: .transfer, postings: [destination, source]), equals: "账户A → 账户B")
+        assertText(TransactionAccountDisplay.text(kind: .transfer, postings: [destination]), equals: "未知账户 → 账户B")
+        assertText(TransactionAccountDisplay.text(kind: .transfer, postings: [source, posting(100, named: nil)]), equals: "账户A → 未知账户")
+    }
+
+    func testNonTransferAccountNameAndMissingAccount() {
+        assertText(TransactionAccountDisplay.text(kind: .expense, postings: [posting(-100, named: "账户A")]), equals: "账户A")
+        assertText(TransactionAccountDisplay.text(kind: .expense, postings: [posting(-100, named: nil)]), equals: "未关联账户")
+        assertText(TransactionAccountDisplay.text(kind: .expense, postings: []), equals: "未关联账户")
+    }
+
+    func testLedgerRowUsesPostingNamesWhenAccountDisplayTextIsMissingOrEmpty() {
+        let entry = LedgerEntry(kind: .transfer, amountMinor: 100)
+        entry.postings = [posting(-100, named: "账户A"), posting(100, named: "账户B")]
+
+        XCTAssertNil(entry.accountDisplayText)
+        assertText(TransactionRow(entry: entry).accountText, equals: "账户A → 账户B")
+        entry.accountDisplayText = ""
+        assertText(TransactionRow(entry: entry).accountText, equals: "账户A → 账户B")
+        entry.accountDisplayText = "已保存账户A → 已保存账户B"
+        assertText(TransactionRow(entry: entry).accountText, equals: "已保存账户A → 已保存账户B")
+    }
+
+    private func posting(_ amountMinor: Int64, named name: String?) -> Posting {
+        let account = name.map {
+            Account(name: $0, kind: .cash, typeName: "现金", systemSymbol: "wallet.pass", colorHex: "568BFF")
+        }
+        return Posting(amountMinor: amountMinor, account: account)
+    }
+
+    private func assertText(_ actual: String, equals expected: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(actual, expected, file: file, line: line)
+        XCTAssertFalse(actual.contains("Optional("), file: file, line: line)
+    }
+}

@@ -1,6 +1,42 @@
 import XCTest
 
 final class TransactionLifecycleUITests: XCTestCase {
+    func testTransferDetailShowsBothAccountNames() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-reset"]
+        app.launch()
+        app.openBookkeepingFromToolbox()
+
+        createSavingsAccount(in: app, named: "账户A")
+        createSavingsAccount(in: app, named: "账户B")
+        app.buttons["账本"].tap()
+        app.buttons["记一笔"].tap()
+        app.segmentedControls.buttons["转账"].tap()
+
+        let source = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "账户A")).firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        app.buttons["请选择转入账户"].tap()
+        let destination = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "账户B")).firstMatch
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        destination.tap()
+
+        app.buttons["transaction-key-1"].tap()
+        app.buttons["transaction-key-5"].tap()
+        app.buttons["save-transaction-button"].tap()
+
+        let savedRow = app.descendants(matching: .any).matching(identifier: "transaction-row").firstMatch
+        XCTAssertTrue(savedRow.waitForExistence(timeout: 5))
+        savedRow.tap()
+        XCTAssertTrue(app.navigationBars["账单详情"].waitForExistence(timeout: 5))
+        let route = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "转出 / 转入")).firstMatch
+        XCTAssertTrue(route.waitForExistence(timeout: 5))
+        let text = try XCTUnwrap(route.value as? String)
+        XCTAssertEqual(text, "账户A → 账户B")
+        XCTAssertFalse(text.contains("Optional("))
+        keepScreenshot(app, named: "lovetool-item108-transfer-detail-fixed")
+    }
+
     func testSubcategoryDiscountAndTagPersistToDetail() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-reset"]
@@ -187,7 +223,7 @@ final class TransactionLifecycleUITests: XCTestCase {
         keepScreenshot(app, named: "first-global-search-result")
     }
 
-    private func createSavingsAccount(in app: XCUIApplication) {
+    private func createSavingsAccount(in app: XCUIApplication, named name: String = "日常储蓄卡") {
         let assetsTab = app.buttons["资产"]
         XCTAssertTrue(assetsTab.waitForExistence(timeout: 15))
         assetsTab.tap()
@@ -200,13 +236,13 @@ final class TransactionLifecycleUITests: XCTestCase {
         let nameField = app.textFields["account-name-field"]
         XCTAssertTrue(nameField.waitForExistence(timeout: 5))
         nameField.tap()
-        nameField.typeText("日常储蓄卡")
+        nameField.typeText(name)
 
         let balanceField = app.textFields["account-balance-field"]
         balanceField.tap()
         balanceField.clearAndType("100.50")
         app.buttons["save-account-button"].tap()
-        XCTAssertTrue(app.staticTexts["日常储蓄卡"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 5))
     }
 
     private func waitForValue(of element: XCUIElement, containing expectedText: String) -> Bool {
