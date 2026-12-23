@@ -23,6 +23,16 @@
 
 ---
 
+### [2026-12-23] 修复转账账户名显示双层 Optional（Item #108）
+
+* **变更类型**：Bugfix / Tests
+* **变动范围**：`LoveTool/Features/Ledger/Transactions/TransactionEditorView.swift`、`LoveTool/Features/Ledger/LedgerHomeView.swift`、`LoveToolTests/TransactionWriterTests.swift`、`LoveToolUITests/TransactionLifecycleUITests.swift`、`docs/CHANGELOG.md`。
+* **核心内容与设计决策**：详情和流水列表的备用路径共用同一套账户名取值逻辑。先显式解包分录与关联账户，再用普通字符串拼接转账路线，避免将双层 Optional 的调试文字显示给用户。转账任一侧缺少账户时显示「未知账户」，非转账缺少账户时显示「未关联账户」。流水列表仍优先使用已保存的账户显示文字。
+* **架构与功能同步说明**：复核 `docs/ARCHITECTURE.md`，本次调整限于现有展示逻辑，模块、业务流程与 SwiftData Schema 无变更。
+* **验证结果**：Xcode 27.3、iPhone 16 / iOS 18.0 模拟器通过 `LoveToolTests` 188/188 和流水相关 XCUITest 3/3。转账测试从建账、选账户、保存流水走到账单详情，精确断言「账户A → 账户B」，截图确认文案单行对齐、无遮挡。整包编译未出现 Optional 插值或无效 `??` 警告。
+
+---
+
 ### [2026-12-21] 修复撤回导入时因账户排序变更残留 0 元空账户及导入后空账本防呆切换
 
 * **变更类型**：Bugfix / Tests

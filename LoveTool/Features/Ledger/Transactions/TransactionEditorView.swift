@@ -2618,6 +2618,25 @@ enum TransactionWriteError: LocalizedError, Equatable {
     }
 }
 
+enum TransactionAccountDisplay {
+    static func text(kind: EntryKind, postings: [Posting]) -> String {
+        guard kind == .transfer else {
+            return accountName(for: postings.first, fallback: "未关联账户")
+        }
+
+        let source = postings.first { $0.amountMinor < 0 }
+        let destination = postings.first { $0.amountMinor > 0 }
+        let sourceName = accountName(for: source, fallback: "未知账户")
+        let destinationName = accountName(for: destination, fallback: "未知账户")
+        return "\(sourceName) → \(destinationName)"
+    }
+
+    private static func accountName(for posting: Posting?, fallback: String) -> String {
+        guard let posting, let account = posting.account else { return fallback }
+        return account.name
+    }
+}
+
 struct TransactionDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -2638,12 +2657,7 @@ struct TransactionDetailView: View {
 
     private var accountDescription: String {
         let postings = entry.postings.sorted { $0.amountMinor < $1.amountMinor }
-        if entry.kind == .transfer {
-            let source = postings.first(where: { $0.amountMinor < 0 })?.account?.name ?? "未知账户"
-            let destination = postings.first(where: { $0.amountMinor > 0 })?.account?.name ?? "未知账户"
-            return "\(source) → \(destination)"
-        }
-        return postings.first?.account?.name ?? "未关联账户"
+        return TransactionAccountDisplay.text(kind: entry.kind, postings: postings)
     }
 
     var body: some View {
